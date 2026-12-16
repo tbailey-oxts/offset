@@ -39,7 +39,7 @@ In the session panel, **Export OXTS config** turns measured points into an OXTS 
 
 Caveat: the antenna separation is not stored in a file. The app shows it; type it into NAVconfig's Secondary Antenna page, ideally tape-measured to within ±5 mm, because OXTS needs that accuracy. This assumes the phone started seated on the INS, square to it.
 
-On Android the zip is saved to `Download/Offset/`. With the phone on adb (USB or wireless), `.\tools\pull-oxts.ps1` copies the newest export to the PC and unzips it into `.\mobile` (`-Dest <folder>` to choose, `-Connect <ip:port>` to run `adb connect` first).
+On Android the zip is saved to `Download/Offset/`. With the phone on adb (USB or wireless; adb from PATH or the `adb.exe` in an unzipped scrcpy folder), `.\tools\pull-oxts.ps1` watches the phone: each new export is copied into a timestamped folder under `runs\`, together with a copy of the template `mobile.cfg` kept next to the script, whose `-blength` line is set to the measured antenna separation (recovered from `mobile.ata`). `-Once` imports the newest export and exits; `-Connect <ip:port>` connects (and reconnects) first.
 
 ## Android app
 
