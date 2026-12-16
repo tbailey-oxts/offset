@@ -272,6 +272,7 @@ body.g-open { overflow: hidden; }
 .g-ants { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 8px; font-size: 1.08rem; text-align: left; }
 .g-ants li { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; font-variant-numeric: tabular-nums; }
 .g-main .g-sep { color: var(--text); font-size: 1rem; }
+.g-main .g-note { color: var(--muted); font-size: .9rem; }
 .g-main .g-err { color: var(--bad); font-weight: 600; }
 .g-main .g-saved { color: var(--ok); font-weight: 700; font-size: 1.15rem; }
 .g-saved small { display: block; font-weight: 400; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }

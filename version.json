@@ -1,6 +1,6 @@
 {
-  "version": "0.23",
+  "version": "0.24",
   "date": "2026-12-16",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup: step-by-step walkthrough that saves mobile.zip automatically."
+  "notes": "Guided setup now finishes after one good run, using the run's own accuracy estimate."
 }

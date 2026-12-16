@@ -324,7 +324,13 @@ try {
     vr('20b Guided: 3 loose runs -> more', loose, 'more');
     vr('20c Guided: 5 loose runs -> giveup', mk([[200, 1150, 980], [500, 1150, 980], [800, 1150, 980], [300, 1100, 900], [700, 1200, 1050]]), 'giveup');
     vr('20d Guided: outlier excluded, 3 tight used -> done', mk([[500, 1150, 980], [510, 1160, 975], [495, 1148, 985], [900, 1500, 600]]), 'done', (r) => r.used === 3 && r.sum.outliers.length === 1);
-    vr('20e Guided: only 2 runs -> more (no accuracy yet)', tight.slice(0, 2), 'more');
+    vr('20e Guided: 2 runs without loop gaps -> more (no accuracy yet)', tight.slice(0, 2), 'more');
+    const g = (pts, gaps) => mk(pts).map((r, i) => ({ ...r, gapMm: gaps[i] }));
+    vr('20m Guided: 1 run, loop gap 86 mm -> done on its own estimate (±87)', g([[500, 1150, 980]], [86]), 'done', (r) => r.basis === 'estimate' && Math.abs(r.worstMm - 87) < 1);
+    vr('20n Guided: 1 run, loop gap 400 mm -> more (estimate ±179)', g([[500, 1150, 980]], [400]), 'more');
+    vr('20o Guided: 2 runs agreeing within 50 mm -> done', g([[500, 1150, 980], [530, 1170, 960]], [80, 120]), 'done', (r) => r.runs === 2 && Math.round(r.sum.points[0][0].mean) === 515);
+    vr('20p Guided: 2 runs 120 mm apart -> more', g([[500, 1150, 980], [620, 1150, 980]], [80, 80]), 'more');
+    vr('20q Guided: estimates match the 8 scored loops (all covered)', [], 'more', () => [[66, 50], [77, 64], [77, 52], [86, 76], [149, 94], [623, 160], [702, 275], [782, 157]].every(([gap, err]) => GD.runEstimateMm(gap) >= err));
     {
       const t = GD.describePoint([-540, 1150, 980], 62);
       add({ name: '20f Guided: antenna wording', expected: '1.15 m ahead · 0.54 m left · 0.98 m up (±62 mm)', got: t, errText: '', tol: 'exact', status: t === '1.15 m ahead · 0.54 m left · 0.98 m up (±62 mm)' ? 'PASS' : 'FAIL' });

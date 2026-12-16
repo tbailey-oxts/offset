@@ -9,16 +9,45 @@ export const GOOD_ENOUGH_MM = 150;   // every axis of every antenna: suggested a
 export const MIN_RUNS = 3;           // runs needed before an accuracy figure exists
 export const MAX_RUNS = 5;           // give up (honestly) after this many good runs
 export const AUTO_STOP_STILL_S = 2;  // still back at the cradle for this long -> stop by itself
+export const AGREE_MM = 50;          // two runs agreeing this closely on every axis confirm each other
 
-// runs: [{ id, points: [[x,y,z] mm, ...], baselines }] (good runs only).
-// -> { status: 'done' | 'more' | 'giveup', runs, used, worstMm, sum }
+// One loop run's own accuracy estimate (mm, 95%) from its loop gap: the gap is the drift the run removed,
+// and what is left grows with it; 80 mm floor = error no single run can see (e.g. distance reading long).
+// Fitted 2026-12-16 on 8 scored loop runs (gaps 66-782 mm), all covered; one route, one phone.
+export const runEstimateMm = (gapMm) => (Number.isFinite(gapMm) ? Math.hypot(80, 0.4 * gapMm) : NaN);
+
+// A summary shaped like session.js summarize() from runs that confirm each other on their own estimates:
+// mean of the runs; accuracy per axis = the worse of the runs' estimates and their disagreement.
+function estimateSummary(runs) {
+  const est = Math.max(...runs.map((r) => runEstimateMm(r.gapMm)));
+  const points = runs[0].points.map((_, p) => [0, 1, 2].map((a) => {
+    const xs = runs.map((r) => r.points[p][a]);
+    const mean = xs.reduce((t, x) => t + x, 0) / xs.length;
+    return { n: xs.length, mean, suggested: Math.max(est, Math.max(...xs) - Math.min(...xs)) };
+  }));
+  return { runs: runs.length, used: runs.map((r) => r.id), outliers: [], points, baselines: [] };
+}
+
+// runs: [{ id, points: [[x,y,z] mm, ...], baselines, gapMm }] (good runs only).
+// 1 run: done when its own estimate (loop gap) is within GOOD_ENOUGH_MM. 2 runs: done when both estimates
+// pass and they agree within AGREE_MM on every axis. From 3 runs: the session statistics, as before.
+// -> { status: 'done' | 'more' | 'giveup', runs, used, worstMm, sum, basis: 'estimate' | 'repeat' }
 export function guidedVerdict(runs) {
+  if (runs.length >= 1 && runs.length <= 2) {
+    const ests = runs.map((r) => runEstimateMm(r.gapMm));
+    const agree = runs.length === 1 || runs[0].points.every((p, i) => p.every((x, a) => Math.abs(x - runs[1].points[i][a]) <= AGREE_MM));
+    if (ests.every((e) => Number.isFinite(e) && e <= GOOD_ENOUGH_MM) && agree) {
+      const sum = estimateSummary(runs);
+      const worstMm = Math.max(...sum.points.flat().map((s) => s.suggested));
+      if (worstMm <= GOOD_ENOUGH_MM) return { status: 'done', runs: runs.length, used: runs.length, worstMm, sum, basis: 'estimate' };
+    }
+  }
   const sum = summarize(runs);
   const sug = sum.points.flat().map((s) => s.suggested);
   const worstMm = sug.length ? Math.max(...sug) : NaN;
   const tight = sum.used.length >= MIN_RUNS && sum.points.length > 0 && sug.every((v) => Number.isFinite(v) && v <= GOOD_ENOUGH_MM);
   const status = tight ? 'done' : runs.length >= MAX_RUNS ? 'giveup' : 'more';
-  return { status, runs: runs.length, used: sum.used.length, worstMm, sum };
+  return { status, runs: runs.length, used: sum.used.length, worstMm, sum, basis: 'repeat' };
 }
 
 // st: tracker state ({ count, stillFor }); N: antennas. Holds are counted in order: N antenna holds,
@@ -70,7 +99,7 @@ function loadSession() {
     const okPt = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
     if (!o || (o.n !== 1 && o.n !== 2) || !Array.isArray(o.runs)) return blank();
     const runs = o.runs.filter((r) => r && Number.isFinite(r.id) && Array.isArray(r.points) && r.points.length === o.n && r.points.every(okPt))
-      .map((r) => ({ id: r.id, time: +r.time || 0, points: r.points, baselines: Array.isArray(r.baselines) ? r.baselines : [], quality: String(r.quality || '') }));
+      .map((r) => ({ id: r.id, time: +r.time || 0, points: r.points, baselines: Array.isArray(r.baselines) ? r.baselines : [], quality: String(r.quality || ''), gapMm: Number.isFinite(r.gapMm) ? r.gapMm : null }));
     return { n: o.n, runs, nextId: Math.max(+o.nextId || 1, ...runs.map((r) => r.id + 1), 1) };
   } catch { return blank(); }
 }
@@ -111,7 +140,7 @@ export function initGuided(api) {
   // ---- screens
   function dotsHtml() {
     const done = session.runs.length;
-    const K = Math.max(MIN_RUNS, done + (step === 'done' || step === 'giveup' ? 0 : 1));
+    const K = Math.max(1, done + (step === 'done' || step === 'giveup' ? 0 : 1));
     const items = [{ label: 'Setup', st: session.n ? 'done' : 'cur' }];
     for (let i = 1; i <= K; i++) items.push({ label: `Run ${i}`, st: i <= done ? 'done' : i === done + 1 && attemptSteps.includes(step) ? 'cur' : '' });
     items.push({ label: 'Done', st: step === 'done' ? 'cur' : '' });
@@ -155,7 +184,7 @@ export function initGuided(api) {
         <div class="bar g-bar"><div id="gMoveBar" class="g-barfill"></div></div><p id="gMoveMsg" class="g-hint">&nbsp;</p>`;
       actions = btn('stop', 'Stop', 'g-sec') + cancelHtml();
     } else if (step === 'good') {
-      h = `<div class="g-ill-box">${tickSvg}</div><h2>Run ${session.runs.length} ✓</h2><p>${session.runs.length < MIN_RUNS ? `${MIN_RUNS - session.runs.length} more to go at least.` : 'Looks good.'}</p>`;
+      h = `<div class="g-ill-box">${tickSvg}</div><h2>Run ${session.runs.length} ✓</h2><p>${session.runs.length === 1 ? 'This run alone can\'t confirm the accuracy — one more run to check it.' : 'The runs don\'t agree closely enough yet — one more run to settle it.'}</p>`;
       actions = btn('next', 'Next run');
     } else if (step === 'more') {
       h = `<div class="g-ill-box">${tickSvg}</div><h2>Run ${session.runs.length} ✓</h2><p><b>Nearly there</b> — one more run to tighten it up.</p>`;
@@ -169,7 +198,7 @@ export function initGuided(api) {
       actions = `<div class="g-row">${btn('exportAnyway', 'Export anyway')}${btn('again', 'Start again', 'g-sec')}</div>`;
     } else if (step === 'done') {
       h = `<div class="g-ill-box">${tickSvg}</div><h2>All done</h2>${doneHtml()}`;
-      actions = btn('again', 'Measure another vehicle') + btn('save', 'Save again', 'g-sec');
+      actions = btn('again', 'Measure another vehicle') + `<div class="g-row">${btn('save', 'Save again', 'g-sec')}${btn('confirm', 'Confirm with another run', 'g-sec')}</div>`;
     }
     body.innerHTML = `<div class="g-main">${h}</div><div class="g-actions">${actions}</div>`;
     foot.innerHTML = busy ? '' : link('advanced', 'Switch to Advanced');
@@ -182,6 +211,7 @@ export function initGuided(api) {
     ex.pts.forEach((p, i) => { h += `<li><b>Antenna ${i + 1}:</b> ${esc(describePoint(p, Math.max(...ex.acc[i])))}</li>`; });
     h += '</ul>';
     if (ex.built.separationM != null) h += `<p class="g-sep">Antenna separation: <b>${ex.built.separationM.toFixed(3)} m</b> — check with a tape measure for NAVconfig.</p>`;
+    if (verdict.status === 'done' && verdict.basis === 'estimate') h += `<p class="g-note">${verdict.runs === 1 ? 'Accuracy estimated from this run\'s loop closure.' : `Two runs agree within ${AGREE_MM} mm.`}</p>`;
     if (verdict.status !== 'done') h += `<p class="g-err">Accuracy is only about ±${Math.round(verdict.worstMm)} mm.</p>`;
     if (exportMsg) h += exportMsg.ok ? `<p class="g-saved">Saved mobile.zip ✓${exportMsg.path ? `<small>${esc(exportMsg.path)}</small>` : ''}</p>` : `<p class="g-err">${esc(exportMsg.error)}</p>`;
     return h;
@@ -218,11 +248,11 @@ export function initGuided(api) {
     let problem = runProblem(run, N());
     if (problem && !run && lastErr) problem = lastErr;
     if (problem) { badReason = problem; go('bad'); return; }
-    session.runs.push({ id: session.nextId++, time: Date.now(), points: run.values.points, baselines: run.values.baselines, quality: run.quality });
+    session.runs.push({ id: session.nextId++, time: Date.now(), points: run.values.points, baselines: run.values.baselines, quality: run.quality, gapMm: run.loopGapMm });
     save();
     verdict = guidedVerdict(session.runs);
-    if (session.runs.length < MIN_RUNS) go('good');
-    else if (verdict.status === 'done') enterDone(true);
+    if (verdict.status === 'done') enterDone(true);
+    else if (verdict.status === 'more' && session.runs.length < MIN_RUNS) go('good');
     else if (verdict.status === 'giveup') go('giveup');
     else go('more');
   }
@@ -245,7 +275,7 @@ export function initGuided(api) {
     if (act === 'ant1' || act === 'ant2') { session = { ...blank(), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
     else if (act === 'start') await startRun();
     else if (act === 'stop') finish();
-    else if (act === 'next' || act === 'retry') go('seat');
+    else if (act === 'next' || act === 'retry' || act === 'confirm') go('seat');
     else if (act === 'cancel') { if (session.runs.length) { confirmCancel = true; render(); } else cancelNow(); }
     else if (act === 'cancelNo') { confirmCancel = false; render(); }
     else if (act === 'cancelYes') cancelNow();
