@@ -1,6 +1,6 @@
 {
-  "version": "0.22",
+  "version": "0.23",
   "date": "2026-12-16",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Export OXTS config files (mobile.zip) from the session panel."
+  "notes": "Guided setup: step-by-step walkthrough that saves mobile.zip automatically."
 }

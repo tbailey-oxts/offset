@@ -96,3 +96,24 @@ export function makeZip(files) {
   u32(0x06054b50); u16(0); u16(0); u16(entries.length); u16(entries.length); u32(cdSize); u32(cdStart); u16(0);
   return out;
 }
+
+// Save the files as mobile.zip: the Android app writes it to Download/Offset/, a browser downloads it.
+// Returns { ok: true, path } (path only on Android) or { ok: false, error } with a message ready to show.
+export function saveZipFile(files, name = 'mobile.zip') {
+  const zip = makeZip(files);
+  if (window.AndroidOffset) {
+    if (typeof window.AndroidOffset.saveBase64 !== 'function') return { ok: false, error: 'Update the Offset app to export OXTS files.' };
+    try {
+      let bin = '';
+      for (let i = 0; i < zip.length; i += 0x8000) bin += String.fromCharCode.apply(null, zip.subarray(i, i + 0x8000));
+      const r = JSON.parse(window.AndroidOffset.saveBase64(name, btoa(bin), 'application/zip'));
+      return r.ok ? { ok: true, path: r.path } : { ok: false, error: 'Could not save OXTS config: ' + (r.error || 'unknown error') };
+    } catch (err) { return { ok: false, error: 'Could not save OXTS config: ' + (err.message || err) }; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return { ok: true, path: null };
+}

@@ -220,3 +220,60 @@ body.cal-open #idle, body.cal-open #main, body.cal-open #result, body.cal-open #
 .cal-actions { display: grid; gap: 10px; margin-top: 14px; }
 .cal-actions .primary { margin-top: 0; }
 .cal-plain { font-weight: 600; margin: 6px 0; }
+
+/* ---------------------------------------------------------------- Guided setup + mode chooser */
+.g-link { background: none; border: 0; font: inherit; font-size: .9rem; color: var(--muted); text-decoration: underline;
+  padding: 10px 8px; min-height: 44px; cursor: pointer; }
+body.g-open { overflow: hidden; }
+.overlay { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow-y: auto; }
+.g-wrap { max-width: 480px; margin: 0 auto; height: 100%; min-height: 100%; display: flex; flex-direction: column;
+  padding: 12px 16px calc(8px + env(safe-area-inset-bottom)); }
+.g-lead { text-align: center; color: var(--muted); font-size: 1.1rem; margin: 0 0 16px; }
+#chooser .g-wrap { justify-content: center; }
+#chooser h1 { text-align: center; font-size: 2rem; }
+.g-card { display: block; width: 100%; text-align: left; font: inherit; border: 0; border-radius: 16px; padding: 22px 20px;
+  margin-bottom: 14px; min-height: 96px; background: var(--accent); color: #fff; cursor: pointer; }
+.g-card.alt { background: var(--panel); color: var(--text); border: 2px solid var(--border); }
+.g-card b { display: block; font-family: "Wix Madefor Display", system-ui, sans-serif; font-size: 1.5rem; margin-bottom: 4px; }
+.g-card span { font-size: 1rem; opacity: .9; }
+
+.g-dots { list-style: none; display: flex; justify-content: space-between; margin: 4px 0 8px; padding: 0; position: relative; }
+.g-dots li { flex: 1; text-align: center; font-size: .72rem; color: var(--muted); position: relative; }
+.g-dots li i { display: block; width: 14px; height: 14px; margin: 0 auto 3px; border-radius: 50%; background: var(--canvas);
+  border: 2px solid var(--grid); position: relative; z-index: 1; }
+.g-dots li:not(:first-child)::before { content: ""; position: absolute; top: 6px; right: 50%; width: 100%; height: 2px; background: var(--grid); }
+.g-dots li.done i { background: var(--ok); border-color: var(--ok); }
+.g-dots li.cur i { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 4px rgba(193, 23, 34, .2); }
+.g-dots li.cur { color: var(--text); font-weight: 700; }
+.g-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.g-main { flex: 1; display: flex; flex-direction: column; justify-content: center; text-align: center; min-height: 0; }
+.g-main h2 { font-family: "Wix Madefor Display", system-ui, sans-serif; font-size: 1.8rem; line-height: 1.2; margin: 6px 0 8px; }
+.g-main p { font-size: 1.1rem; color: var(--muted); margin: 0 0 8px; }
+.g-main p b { color: var(--text); }
+.g-ill-box { display: flex; justify-content: center; margin-bottom: 4px; }
+.g-ill { width: 100%; max-width: 220px; max-height: 24vh; height: auto; }
+.g-ill.g-small { max-width: 110px; }
+.g-actions { display: grid; gap: 10px; padding-top: 8px; }
+.g-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.g-primary, .g-sec { font: inherit; font-family: "Wix Madefor Display", system-ui, sans-serif; font-size: 1.3rem; font-weight: 700;
+  min-height: 64px; border-radius: 16px; border: 0; cursor: pointer; padding: 8px 12px; }
+.g-primary { background: var(--accent); color: #fff; }
+.g-sec { background: var(--panel); color: var(--text); border: 2px solid var(--border); font-size: 1.1rem; min-height: 56px; }
+.g-sec.danger { border-color: var(--bad); color: var(--bad); }
+.g-actions .g-link { justify-self: center; }
+.g-foot { text-align: center; }
+.g-bar { height: 18px; border-radius: 9px; margin: 8px 0 4px; }
+.g-barfill { height: 100%; width: 0; background: var(--accent); transition: width .1s linear; }
+#gMoveBar { background: var(--ok); }
+.g-hint { min-height: 1.5em; font-weight: 600; }
+.g-chip { align-self: center; min-height: 36px; padding: 4px 16px; border-radius: 999px; font-weight: 700; font-size: 1.05rem;
+  color: transparent; background: transparent; transition: background .2s; }
+.g-chip.on { background: var(--ok); color: #fff; }
+.g-ants { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 8px; font-size: 1.08rem; text-align: left; }
+.g-ants li { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; font-variant-numeric: tabular-nums; }
+.g-main .g-sep { color: var(--text); font-size: 1rem; }
+.g-main .g-err { color: var(--bad); font-weight: 600; }
+.g-main .g-saved { color: var(--ok); font-weight: 700; font-size: 1.15rem; }
+.g-saved small { display: block; font-weight: 400; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.g-confirm { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
+.g-confirm p { margin: 0 0 8px; }

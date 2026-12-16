@@ -1,14 +1,16 @@
 // Offset UI: idle -> calibrating -> recording -> result.
 // Modules are loaded with the release version in their URL so a new release bypasses the cache.
 const V = new URL(import.meta.url).searchParams.get('v') || Date.now();
-const { stillnessOf, processRecording, singleFromLoop, calibrate, windowIsStill, STILL_WINDOW_S, CHECKPOINT_HOLD_S } =
-  await import(`./processing.js?v=${V}`);
+const { stillnessOf, processRecording, singleFromLoop } = await import(`./processing.js?v=${V}`);
+const { CheckpointTracker, CP_EVAL_S, lastWindow } = await import(`./checkpoint.js?v=${V}`);
 const { Capture } = await import(`./capture.js?v=${V}`);
 const { createViz } = await import(`./viz.js?v=${V}`);
 const { initContribute } = await import(`./contribute.js?v=${V}`);
 const { summarize, summaryText } = await import(`./session.js?v=${V}`);
-const { buildOxtsFiles, makeZip } = await import(`./oxtsexport.js?v=${V}`);
+const { buildOxtsFiles, saveZipFile } = await import(`./oxtsexport.js?v=${V}`);
 const { initSensorCalUI, activeSensorCal } = await import(`./calui.js?v=${V}`);
+const { initGuided } = await import(`./guided.js?v=${V}`);
+let guided = null; // Guided setup hooks (guided.js); null until initGuided runs at the end
 // Runs loaded from a CSV file can't be contributed (dev switch: ?devContribute=1).
 const DEV_CONTRIBUTE = new URLSearchParams(location.search).get('devContribute') === '1';
 const contributeReady = initContribute().catch((e) => { console.warn('Contribute unavailable:', e); return null; });
@@ -22,40 +24,8 @@ const CALIB_S = 2.0;      // required continuous stillness at start
 const CALIB_WIN_S = 0.4;  // short window used to track continuous stillness
 const END_STILL_S = 1.5;  // window for the "safe to press Stop" check
 const MINUS = '−';
-const CP_EVAL_S = 0.05;   // checkpoint stillness evaluated at ~20 Hz
 const CP_FLASH_MS = 1500;
 
-// Live checkpoint detection. Drive with update(recSamples, nowT) (nowT = seconds on the sample clock).
-// A checkpoint registers once the phone has moved and then stayed continuously still for CHECKPOINT_HOLD_S.
-class CheckpointTracker {
-  constructor(calSamples) { this.cal = calibrate(calSamples); this.reset(); }
-  reset() {
-    this.count = 0; this.moved = false; // recording starts right after a still calibration hold
-    this.stillSince = null; this.lastEval = -Infinity;
-    this.still = false; this.progress = 0; this.registered = false;
-  }
-  // Returns { still, moved, progress (0..1), count, registered (true only on the update that registers) }.
-  update(samples, nowT) {
-    this.registered = false;
-    if (samples.length < 5 || nowT - this.lastEval < CP_EVAL_S) return this.state();
-    this.lastEval = nowT;
-    this.still = windowIsStill(lastWindow(samples, STILL_WINDOW_S), this.cal);
-    if (!this.still) {
-      this.moved = true; this.stillSince = null; this.progress = 0;
-    } else if (this.moved) {
-      // The window being still means stillness began about one window ago.
-      if (this.stillSince === null) this.stillSince = nowT - STILL_WINDOW_S;
-      this.progress = Math.min(1, (nowT - this.stillSince) / CHECKPOINT_HOLD_S);
-      if (this.progress >= 1) {
-        this.count++; this.moved = false; this.registered = true; this.stillSince = null; this.progress = 0;
-      }
-    }
-    return this.state();
-  }
-  state() {
-    return { still: this.still, moved: this.moved, progress: this.progress, count: this.count, registered: this.registered };
-  }
-}
 window.CheckpointTracker = CheckpointTracker;
 
 const $ = (id) => document.getElementById(id);
@@ -234,6 +204,7 @@ function setCurrentRun(res, source, survey, single) {
     quality: res.quality.level, warnings: [...res.quality.warnings],
     loopGapMm: res.loop && Number.isFinite(res.loop.gapMm) ? Math.round(res.loop.gapMm) : null,
     sensorCal: !!activeSensorCal(),
+    hasLoop: !!res.loop,
     key: uiKey(), allowed: !String(source).startsWith('csv') || DEV_CONTRIBUTE, added: null,
   };
   updateAddButton();
@@ -461,23 +432,9 @@ el.sessBody.addEventListener('click', async (e) => {
     const msg = $('sessMsg');
     const m = oxtsModel();
     if (m.error) { showError(m.error); return; }
-    const zip = makeZip(m.built.files);
-    if (window.AndroidOffset) {
-      if (typeof window.AndroidOffset.saveBase64 !== 'function') { showError('Update the Offset app to export OXTS files.'); return; }
-      try {
-        let bin = '';
-        for (let i = 0; i < zip.length; i += 0x8000) bin += String.fromCharCode.apply(null, zip.subarray(i, i + 0x8000));
-        const r = JSON.parse(window.AndroidOffset.saveBase64('mobile.zip', btoa(bin), 'application/zip'));
-        if (r.ok) { clearError(); msg.textContent = 'Saved to ' + r.path; msg.hidden = false; }
-        else showError('Could not save OXTS config: ' + (r.error || 'unknown error'));
-      } catch (err) { showError('Could not save OXTS config: ' + (err.message || err)); }
-    } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
-      a.download = 'mobile.zip';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    }
+    const r = saveZipFile(m.built.files);
+    if (!r.ok) showError(r.error);
+    else if (r.path) { clearError(); msg.textContent = 'Saved to ' + r.path; msg.hidden = false; }
     return;
   } else if (act === 'copy') {
     let text = summaryText(sessSummary(), ptLabel);
@@ -528,6 +485,7 @@ el.sessBody.addEventListener('change', (e) => {
 function showError(msg) {
   el.banner.textContent = msg;
   el.banner.hidden = false;
+  guided?.onError(msg);
 }
 const clearError = () => { el.banner.hidden = true; };
 
@@ -566,13 +524,6 @@ const capture = new Capture({
   onError(e) { abortRun(); showError('Sensor error: ' + (e.message || e.name)); },
 });
 
-function lastWindow(samples, seconds) {
-  const tEnd = samples[samples.length - 1].t;
-  let i = samples.length - 1;
-  while (i > 0 && samples[i - 1].t >= tEnd - seconds) i--;
-  return samples.slice(i);
-}
-
 function stopTicker() { clearInterval(tick); tick = null; clearInterval(cpTick); cpTick = null; }
 
 function beep() {
@@ -610,7 +561,9 @@ function renderCheckpoint(s) {
 
 function checkpointTick() {
   if (state !== 'recording' || !cpTracker || recSamples.length < 5) return;
-  renderCheckpoint(cpTracker.update(recSamples, recSamples[recSamples.length - 1].t));
+  const s = cpTracker.update(recSamples, recSamples[recSamples.length - 1].t);
+  renderCheckpoint(s);
+  guided?.onCheckpoint(s);
 }
 
 function abortRun() {
@@ -669,6 +622,7 @@ function calibTick() {
   }
   const progress = stillStart === null ? 0 : Math.min(1, (last.t - stillStart) / CALIB_S);
   el.calibBar.style.width = (progress * 100).toFixed(0) + '%';
+  guided?.onCalib(progress, el.calibMsg.textContent);
 
   if (progress >= 1) {
     const hold = lastWindow(buf, CALIB_S);
@@ -692,6 +646,7 @@ function calibTick() {
     setState('recording');
     tick = setInterval(recTick, 150);
     cpTick = setInterval(checkpointTick, CP_EVAL_S * 1000);
+    guided?.onRecording();
   }
 }
 
@@ -1086,6 +1041,22 @@ initSensorCalUI({
   getDevice: async () => (await contributeReady)?.deviceModel?.(),
   isBusy: () => state === 'starting' || state === 'calibrating' || state === 'recording',
   onChange: () => {},
+});
+let advSnap = null;
+guided = initGuided({
+  isBusy: () => state === 'starting' || state === 'calibrating' || state === 'recording',
+  getState: () => state,
+  // Guided runs always use loop mode with 1 or 2 points; remember the Advanced setting and put it back after.
+  configure(points) {
+    advSnap ||= { loopMode, numPoints };
+    setMode(true, false); setPoints(points, false);
+  },
+  restore() {
+    if (advSnap) { setMode(advSnap.loopMode, false); setPoints(advSnap.numPoints, false); advSnap = null; }
+    el.result.hidden = true; currentRun = null; updateAddButton(); clearError(); renderSession();
+  },
+  startRun, finishRun, abort: abortRun, getCurrentRun: () => currentRun,
+  saveZip: (files) => saveZipFile(files),
 });
 createViz({ view3d: $('view3d'), plotTop: $('plotTop'), plotSide: $('plotSide'), legend: $('legend') })
   .then((v) => { viz = v; })

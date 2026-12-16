@@ -24,6 +24,10 @@ Live: https://tbailey-oxts.github.io/offset/
 - `tests/test.html`: synthetic tests (serve the folder and open it); `tests/dataset.html` re-scores uploaded runs
 - `hardware/cradles/`: 3D-printable phone cradles (OpenSCAD)
 
+## Guided setup
+
+On first launch Offset asks for **Guided setup** or **Advanced** (remembered; a small link in each switches). Guided is a full-screen walkthrough that uses the same capture and processing as Advanced in loop mode: pick 1 or 2 antennas, seat the phone in the INS cradle, then for each run hold still, move to each antenna and hold still, and bring it back to the cradle. The run stops by itself once the phone has rested ~2 s back at the cradle after every antenna hold (a small Stop button is the fallback). A run that fails or has poor quality or loop closure is redone, not counted. Runs are kept in their own session (`offsetGuidedSession`). From the third good run it stops when at least 3 runs are used and every axis of every antenna has a suggested accuracy of 150 mm or better; after 5 good runs it shows the honest accuracy and offers to export anyway. The Done screen lists each antenna in plain words and saves `mobile.zip` automatically.
+
 ## Export to OXTS
 
 In the session panel, **Export OXTS config** turns measured points into an OXTS NAVconfig `mobile.*` set, downloaded as `mobile.zip`. Assign each point a role (primary antenna, secondary antenna, rear axle, front axle) and the app writes the files, converted from Offset's frame (X right, Y forward, Z up) to INS axes (X forward, Y right, Z down), in metres:

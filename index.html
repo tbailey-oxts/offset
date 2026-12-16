@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700&family=Wix+Madefor+Text:wght@400;600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=0.22">
+  <link rel="stylesheet" href="style.css?v=0.23">
   <script type="importmap">
   {
     "imports": {
@@ -156,7 +156,25 @@
       <label class="secondary filebtn">Load CSV<input id="csv" type="file" accept=".csv,text/csv,text/plain"></label>
     </section>
     <p id="version" class="version">version …</p>
+    <p class="version"><button id="toGuided" type="button" class="g-link" hidden>Switch to Guided</button></p>
   </main>
+
+  <div id="chooser" class="overlay" hidden>
+    <div class="g-wrap">
+      <h1>Offset</h1>
+      <p class="g-lead">How would you like to work?</p>
+      <button type="button" class="g-card" data-ui="guided"><b>Guided setup</b><span>Step by step. Saves your OXTS config file at the end.</span></button>
+      <button type="button" class="g-card alt" data-ui="advanced"><b>Advanced</b><span>All the controls: modes, sessions, plots, CSV.</span></button>
+    </div>
+  </div>
+
+  <div id="guided" class="overlay" hidden>
+    <div class="g-wrap">
+      <ol id="gDots" class="g-dots" aria-label="Progress"></ol>
+      <div id="gBody" class="g-body"></div>
+      <div id="gFoot" class="g-foot"></div>
+    </div>
+  </div>
   <script type="module">
     // version.json is fetched uncached, and every module URL carries its version, so a new
     // release is always picked up even while GitHub Pages lets the browser cache files.

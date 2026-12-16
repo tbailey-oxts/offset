@@ -308,6 +308,59 @@ try {
     let threw = false; try { buildOxtsFiles({ primary: [NaN, 0, 0] }); } catch { threw = true; }
     add({ name: '19e OXTS export rejects a missing/non-finite primary', expected: 'throws', got: threw ? 'throws' : 'no error', errText: '', tol: '', extra: '', status: threw ? 'PASS' : 'FAIL' });
   }
+  {
+    // 20 Guided setup: completion rule, wording, and auto-stop on synthetic loops.
+    const GD = await import(`../guided.js?v=${v}`);
+    const { CheckpointTracker } = await import(`../checkpoint.js?v=${v}`);
+    const mk = (pts) => pts.map((p, i) => ({ id: i + 1, points: [p], baselines: [] }));
+    const tight = mk([[500, 1150, 980], [510, 1160, 975], [495, 1148, 985]]);
+    const loose = mk([[200, 1150, 980], [500, 1150, 980], [800, 1150, 980]]);
+    const vr = (name, runs, want, extra) => {
+      const r = GD.guidedVerdict(runs);
+      const ok = r.status === want && (!extra || extra(r));
+      add({ name, expected: want, got: `${r.status} (${r.used} used of ${r.runs}, worst ±${Number.isFinite(r.worstMm) ? Math.round(r.worstMm) : '-'} mm)`, errText: '', tol: 'exact', status: ok ? 'PASS' : 'FAIL' });
+    };
+    vr('20a Guided: 3 tight runs -> done', tight, 'done');
+    vr('20b Guided: 3 loose runs -> more', loose, 'more');
+    vr('20c Guided: 5 loose runs -> giveup', mk([[200, 1150, 980], [500, 1150, 980], [800, 1150, 980], [300, 1100, 900], [700, 1200, 1050]]), 'giveup');
+    vr('20d Guided: outlier excluded, 3 tight used -> done', mk([[500, 1150, 980], [510, 1160, 975], [495, 1148, 985], [900, 1500, 600]]), 'done', (r) => r.used === 3 && r.sum.outliers.length === 1);
+    vr('20e Guided: only 2 runs -> more (no accuracy yet)', tight.slice(0, 2), 'more');
+    {
+      const t = GD.describePoint([-540, 1150, 980], 62);
+      add({ name: '20f Guided: antenna wording', expected: '1.15 m ahead · 0.54 m left · 0.98 m up (±62 mm)', got: t, errText: '', tol: 'exact', status: t === '1.15 m ahead · 0.54 m left · 0.98 m up (±62 mm)' ? 'PASS' : 'FAIL' });
+      const ex = GD.guidedExport(GD.guidedVerdict(mk([[500, 1150, 980], [510, 1160, 975], [495, 1148, 985]])).sum);
+      add({ name: '20g Guided: export primary = point 1 (mobile.gap)', expected: '1.1527/0.5017/-0.98', got: JSON.stringify(ex.built.files['mobile.gap']), errText: '', tol: '2 dp', status: /^1\.15\d+\r\n0\.50\d+\r\n-0\.98\d+\r\n$/.test(ex.built.files['mobile.gap']) ? 'PASS' : 'FAIL' });
+    }
+    // Auto-stop: stream a synthetic loop through the live hold tracker; the decision may only turn true after the
+    // phone is back at the cradle and has rested ~2 s, never at an antenna hold (even a long one).
+    const A1 = [0.55, 1.05, 0.95], A2 = [-0.55, 1.05, 0.95];
+    const stopTest = (name, nAnt, antPause) => {
+      const segs = nAnt === 1
+        ? [{ D: A1, moveSec: 4, rotDeg: 40, pause: antPause }, { D: A1.map((x) => -x), moveSec: 4, rotDeg: -40 }]
+        : [{ D: A1, moveSec: 4, rotDeg: 40, pause: antPause }, { D: A2.map((x, k) => x - A1[k]), moveSec: 3, rotDeg: -20, pause: antPause }, { D: A2.map((x) => -x), moveSec: 5, rotDeg: -20 }];
+      const g = generate({ ...REAL, segments: segs, rate: 100, postHold: 5, seed: 7 });
+      const tr = new CheckpointTracker(g.calibSamples);
+      const rec = [];
+      let firstStop = null, holdsAtAntennas = 0;
+      for (const smp of g.samples) {
+        rec.push(smp);
+        const st = tr.update(rec, smp.t);
+        if (smp.t < g.moveEnd) holdsAtAntennas = Math.max(holdsAtAntennas, st.count);
+        if (firstStop === null && GD.autoStopReady(st, nAnt)) firstStop = smp.t;
+      }
+      const ok = firstStop !== null && firstStop > g.moveEnd + 0.5 && firstStop < g.moveEnd + 4.5 && holdsAtAntennas === nAnt;
+      add({ name, expected: `stop 0.5-4.5 s after move end (min-jerk tail is already still) (${g.moveEnd.toFixed(1)} s), ${nAnt} holds before`, got: `stop at ${firstStop === null ? 'never' : firstStop.toFixed(2)} s, ${holdsAtAntennas} holds before end`,
+            errText: '', tol: 'window', status: ok ? 'PASS' : 'FAIL' });
+    };
+    stopTest('20h Guided auto-stop: 1 antenna, 1.5 s hold', 1, 1.5);
+    stopTest('20i Guided auto-stop: 2 antennas, 1.5 s holds', 2, 1.5);
+    stopTest('20j Guided auto-stop: 2 antennas, 5 s holds (no early stop)', 2, 5);
+    stopTest('20k Guided auto-stop: 1 antenna, 5 s hold (no early stop)', 1, 5);
+    {
+      const r = GD.autoStopReady({ count: 2, stillFor: 9 }, 2);
+      add({ name: '20l Guided auto-stop: not before every antenna hold', expected: 'false', got: String(r), errText: '', tol: 'exact', status: r === false ? 'PASS' : 'FAIL' });
+    }
+  }
 } catch (e) {
   add({ name: 'EXCEPTION', expected: '', got: String((e && e.stack) || e), errText: '', tol: '', status: 'FAIL' });
 }
