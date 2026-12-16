@@ -24,6 +24,17 @@ Live: https://tbailey-oxts.github.io/offset/
 - `tests/test.html`: synthetic tests (serve the folder and open it); `tests/dataset.html` re-scores uploaded runs
 - `hardware/cradles/`: 3D-printable phone cradles (OpenSCAD)
 
+## Export to OXTS
+
+In the session panel, **Export OXTS config** turns measured points into an OXTS NAVconfig `mobile.*` set, downloaded as `mobile.zip`. Assign each point a role (primary antenna, secondary antenna, rear axle, front axle) and the app writes the files, converted from Offset's frame (X right, Y forward, Z up) to INS axes (X forward, Y right, Z down), in metres:
+
+- `mobile.gap` / `mobile.gpa`: primary antenna position and accuracy
+- `mobile.att` / `mobile.ata`: secondary antenna heading and pitch accuracy (only with a secondary antenna)
+- `mobile.vat` / `mobile.vaa`: vehicle attitude (0,0,0) and its accuracy
+- `mobile.nsp` / `mobile.nsa`: rear axle point and accuracy; `mobile.nvsp` / `mobile.nvsa`: midpoint of rear and front axle (only with those points)
+
+Caveat: the antenna separation is not stored in a file. The app shows it; type it into NAVconfig's Secondary Antenna page, ideally tape-measured to within ±5 mm, because OXTS needs that accuracy. This assumes the phone started seated on the INS, square to it.
+
 ## Android app
 
 A native wrapper (WebView around the same web files plus a full-rate sensor bridge) lives in `android/`. Browsers round sensor data and cap it at about 55 Hz; the app records full-rate, unrounded data.

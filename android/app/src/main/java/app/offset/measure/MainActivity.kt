@@ -196,6 +196,42 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveBase64(fileName: String, base64: String, mime: String): String {
+            return try {
+                val safe = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "offset.bin" }
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime.ifEmpty { "application/octet-stream" })
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Offset")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("MediaStore insert failed")
+                try {
+                    val out = resolver.openOutputStream(uri) ?: throw java.io.IOException("Cannot open output stream")
+                    out.use { it.write(bytes) }
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                } catch (e: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    throw e
+                }
+                val path = "Download/Offset/$safe"
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Saved to $path", Toast.LENGTH_LONG).show()
+                }
+                JSONObject().put("ok", true).put("path", path).toString()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName).toString()
+            }
+        }
+
+        @JavascriptInterface
         fun shareCsv(fileName: String, csv: String) {
             try {
                 val safe = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "offset.csv" }

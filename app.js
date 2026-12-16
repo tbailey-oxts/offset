@@ -7,6 +7,7 @@ const { Capture } = await import(`./capture.js?v=${V}`);
 const { createViz } = await import(`./viz.js?v=${V}`);
 const { initContribute } = await import(`./contribute.js?v=${V}`);
 const { summarize, summaryText } = await import(`./session.js?v=${V}`);
+const { buildOxtsFiles, makeZip } = await import(`./oxtsexport.js?v=${V}`);
 const { initSensorCalUI, activeSensorCal } = await import(`./calui.js?v=${V}`);
 // Runs loaded from a CSV file can't be contributed (dev switch: ?devContribute=1).
 const DEV_CONTRIBUTE = new URLSearchParams(location.search).get('devContribute') === '1';
@@ -179,6 +180,16 @@ const resetRefDraft = () => { refDraft = sess.ref ? sess.ref.map(String) : ['', 
 resetRefDraft();
 let currentRun = null;        // result on screen: { values, quality, warnings, loopGapMm, key, allowed, added }
 let askClear = false;
+let oxtsOpen = false;
+const OXTS_KEY = 'offsetOxtsRoles';
+const OXTS_ROLES = [['primary', 'Primary antenna'], ['secondary', 'Secondary antenna'], ['rear', 'Rear (non-steered) axle centre on ground'],
+  ['front', 'Front axle centre on ground'], ['none', 'Not used']];
+const OXTS_DEFAULT = ['primary', 'secondary', 'none'];
+let oxtsRoles = (() => {
+  try { const a = JSON.parse(localStorage.getItem(OXTS_KEY)); if (Array.isArray(a)) return a.map((r) => (OXTS_ROLES.some((x) => x[0] === r) ? r : 'none')); } catch { /* ignore */ }
+  return [...OXTS_DEFAULT];
+})();
+const oxtsRole = (i) => oxtsRoles[i] ?? OXTS_DEFAULT[i] ?? 'none';
 let pendingChange = null;
 const saveSession = () => { try { localStorage.setItem(SESS_KEY, JSON.stringify(sess)); } catch { /* ignore */ } };
 const keyOf = (loop, n) => (loop ? `loop${n}` : 'single');
@@ -257,6 +268,55 @@ const fmtSigned = (v) => (Number.isFinite(v) ? (Math.round(v) < 0 ? MINUS : '+')
 const fmtMm = (v) => (Number.isFinite(v) ? (Math.round(v) < 0 ? MINUS : '') + Math.abs(Math.round(v)) : '–');
 const fmtTime = (t) => { try { return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 
+// Points and accuracies for the OXTS export: session mean + suggested accuracy when >= 3 runs are used,
+// otherwise the most recent run with a flat +/-150 mm.
+function oxtsModel() {
+  const sum = sessSummary();
+  let pts, accs, note = '';
+  if (sum.used.length >= 3 && sum.points.length) {
+    pts = sum.points.map((ax) => ax.map((s) => s.mean));
+    accs = sum.points.map((ax) => ax.map((s) => (Number.isFinite(s.suggested) ? s.suggested : 150)));
+  } else {
+    pts = sess.runs[sess.runs.length - 1].values.points.map((p) => p.slice(0, 3));
+    accs = pts.map(() => [150, 150, 150]);
+    note = 'Fewer than 3 runs — accuracy set to ±150 mm';
+  }
+  const roles = pts.map((_, i) => oxtsRole(i));
+  const count = (r) => roles.filter((x) => x === r).length;
+  let error = '';
+  if (count('primary') !== 1) error = 'Choose exactly one point as the primary antenna.';
+  else if (count('secondary') > 1 || count('rear') > 1 || count('front') > 1) error = 'Each role (other than Not used) can be given to one point only.';
+  else if (count('front') && !count('rear')) error = 'A front axle point needs a rear axle point as well.';
+  let built = null;
+  if (!error) {
+    const at = (r) => { const i = roles.indexOf(r); return i < 0 ? null : pts[i]; };
+    try { built = buildOxtsFiles({ primary: at('primary'), primaryAccMm: accs[roles.indexOf('primary')], secondary: at('secondary'), rearAxle: at('rear'), frontAxle: at('front') }); }
+    catch (err) { error = err.message || String(err); }
+  }
+  return { pts, roles, note, error, built };
+}
+
+function oxtsBlockHtml() {
+  const m = oxtsModel();
+  let h = '<div class="sess-confirm sess-oxts"><div class="rows-label">Export OXTS config</div>';
+  if (m.note) h += `<p class="cmp-note">${esc(m.note)}</p>`;
+  h += '<div class="oxts-roles">' + m.pts.map((p, i) => `<label>Point ${i + 1} <span class="oxts-xyz">X ${fmtMm(p[0])} · Y ${fmtMm(p[1])} · Z ${fmtMm(p[2])} mm</span>`
+    + `<select data-oxts-role="${i}">${OXTS_ROLES.map(([k, l]) => `<option value="${k}"${m.roles[i] === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`).join('') + '</div>';
+  if (m.error) {
+    h += `<p class="sess-status">${esc(m.error)}</p>`;
+  } else {
+    const b = m.built;
+    h += '<ul class="baselines oxts-files">' + Object.entries(b.files).map(([n, t]) => `<li><b>${esc(n)}</b>: ${esc(t.trim().split('\r\n').join(', '))}</li>`).join('') + '</ul>';
+    if (b.separationM != null) {
+      h += `<p class="cmp-note">Antenna separation: ${b.separationM.toFixed(3)} m — enter this on NAVconfig's Secondary Antenna page (tape-measure it to ±5 mm if you can; OXTS needs it that accurate).</p>`;
+      if (b.pitchWarn) h += `<p class="sess-status">Antennas differ in height by ${Math.round(Math.abs(b.heightDiffM) * 1000)} mm (${b.pitchDeg.toFixed(1)}°) — over 15°, untick 'Antennas are level' in NAVconfig.</p>`;
+    }
+    h += '<p class="cmp-note">Assumes the phone started seated on the INS, square to it (INS cradle). Values are in INS axes. mobile.vat is written as 0,0,0 (INS square to the vehicle): if the INS is mounted turned, set its orientation on NAVconfig\'s IMU orientation page after loading.</p>';
+    h += '<div class="sess-actions"><button type="button" class="sess-btn danger" data-act="oxtsDl">Download mobile.zip</button></div>';
+  }
+  return h + '</div>';
+}
+
 function renderSession() {
   const runs = sess.runs;
   el.session.hidden = !runs.length || state === 'calibrating' || state === 'recording';
@@ -319,6 +379,8 @@ function renderSession() {
   h += '</ul><div class="sess-foot">';
   h += '<button type="button" class="secondary" data-act="copy">Copy summary</button>';
   h += '<button type="button" class="secondary" data-act="csv">Download session CSV</button>';
+  h += '<button type="button" class="secondary" data-act="oxts">Export OXTS config</button>';
+  if (oxtsOpen) h += oxtsBlockHtml();
   h += askClear
     ? `<div class="sess-confirm"><p>Clear all ${runs.length} run${runs.length === 1 ? '' : 's'}?</p><div class="sess-actions"><button type="button" class="sess-btn danger" data-act="clearYes">Yes, clear</button><button type="button" class="sess-btn" data-act="clearNo">Cancel</button></div></div>`
     : '<button type="button" class="secondary" data-act="clear">Clear session</button>';
@@ -394,7 +456,30 @@ el.sessBody.addEventListener('click', async (e) => {
   else if (act === 'clear') { askClear = true; return renderSession(); }
   else if (act === 'clearNo') { askClear = false; return renderSession(); }
   else if (act === 'clearYes') { askClear = false; sess = blankSession(sess.mode, sess.points); resetRefDraft(); }
-  else if (act === 'copy') {
+  else if (act === 'oxts') { oxtsOpen = !oxtsOpen; return renderSession(); }
+  else if (act === 'oxtsDl') {
+    const msg = $('sessMsg');
+    const m = oxtsModel();
+    if (m.error) { showError(m.error); return; }
+    const zip = makeZip(m.built.files);
+    if (window.AndroidOffset) {
+      if (typeof window.AndroidOffset.saveBase64 !== 'function') { showError('Update the Offset app to export OXTS files.'); return; }
+      try {
+        let bin = '';
+        for (let i = 0; i < zip.length; i += 0x8000) bin += String.fromCharCode.apply(null, zip.subarray(i, i + 0x8000));
+        const r = JSON.parse(window.AndroidOffset.saveBase64('mobile.zip', btoa(bin), 'application/zip'));
+        if (r.ok) { clearError(); msg.textContent = 'Saved to ' + r.path; msg.hidden = false; }
+        else showError('Could not save OXTS config: ' + (r.error || 'unknown error'));
+      } catch (err) { showError('Could not save OXTS config: ' + (err.message || err)); }
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }));
+      a.download = 'mobile.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    return;
+  } else if (act === 'copy') {
     let text = summaryText(sessSummary(), ptLabel);
     if (compareOn()) { const ss = singleSummary(); if (ss.used.length >= 3) text += '\n' + summaryText(ss, () => 'Single move'); }
     if (sess.ref) text += `\nReference: X ${sess.ref[0]} Y ${sess.ref[1]} Z ${sess.ref[2]} mm`;
@@ -425,6 +510,13 @@ el.sessBody.addEventListener('click', async (e) => {
 });
 
 el.sessBody.addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-oxts-role]');
+  if (sel) {
+    oxtsRoles[+sel.dataset.oxtsRole] = sel.value;
+    try { localStorage.setItem(OXTS_KEY, JSON.stringify(oxtsRoles)); } catch { /* ignore */ }
+    renderSession();
+    return;
+  }
   if (!e.target.closest('[data-ref]')) return;
   for (const i of el.sessBody.querySelectorAll('[data-ref]')) refDraft[+i.dataset.ref] = i.value.trim();
   const v = refDraft.map((t) => (t === '' ? NaN : +t));

@@ -268,6 +268,46 @@ try {
     const max = [0, 1, 2].map((k) => Math.max(...errsAll.map((e) => e[k])));
     add({ name: '13d Native 400 Hz, no movement (5 seeds)', expected: '0, 0, 0', got: '(max abs) ' + max.map(f1).join(', '), errText: max.map(f1).join(', '), err: max, tol: '< 5 mm & still===true', extra: `still=${still}`, status: (Math.max(...max) < 5 && still) ? 'PASS' : 'FAIL' });
   }
+
+  {
+    const { buildOxtsFiles, makeZip, crc32 } = await import(`../oxtsexport.js?v=${v}`);
+    const pr = [-540, 1150, 980];
+    const base = { primary: pr, primaryAccMm: [100, 100, 100], rearAxle: [-80, 400, -600], frontAxle: [-80, 3100, -600] };
+    const EXP = {
+      'mobile.gap': '1.150000\r\n-0.540000\r\n-0.980000\r\n', 'mobile.gpa': '0.100000\r\n0.100000\r\n0.100000\r\n',
+      'mobile.att': '90.000000\r\n0.000000\r\n', 'mobile.ata': '5.000000\r\n4.903057\r\n',
+      'mobile.vat': '0.000000\r\n0.000000\r\n0.000000\r\n', 'mobile.vaa': '5.000000\r\n5.000000\r\n5.000000\r\n',
+      'mobile.nsp': '0.400000\r\n-0.080000\r\n0.600000\r\n', 'mobile.nsa': '0.100000\r\n0.100000\r\n0.100000\r\n',
+      'mobile.nvsp': '1.750000\r\n-0.080000\r\n0.600000\r\n', 'mobile.nvsa': '0.100000\r\n0.100000\r\n0.100000\r\n',
+    };
+    const A = buildOxtsFiles({ ...base, secondary: [pr[0] + 1170, pr[1], pr[2]] });
+    const bad = Object.keys(EXP).filter((k) => A.files[k] !== EXP[k]);
+    const extraNames = Object.keys(A.files).filter((k) => !(k in EXP));
+    add({ name: '19a OXTS export reproduces a real NAVconfig mobile.* set byte-exactly', expected: `${Object.keys(EXP).length} files identical`, got: bad.length || extraNames.length ? `differs: ${[...bad, ...extraNames].join(', ')}` : 'all identical',
+          errText: '', tol: 'exact (CRLF, 6 dp)', extra: `sep ${A.separationM.toFixed(3)} m, pitch ${A.pitchDeg.toFixed(2)} deg`, status: !bad.length && !extraNames.length && Math.abs(A.separationM - 1.17) < 1e-9 && A.pitchWarn === false ? 'PASS' : 'FAIL' });
+
+    const B = buildOxtsFiles({ ...base, secondary: [pr[0] - 1100, pr[1], pr[2]] });
+    add({ name: '19b OXTS left-side secondary: heading -90, pitch 5.215909', expected: '-90.000000 / 5.215909', got: `${JSON.stringify(B.files['mobile.att'])} ${JSON.stringify(B.files['mobile.ata'])}`,
+          errText: '', tol: 'exact', extra: '', status: B.files['mobile.att'] === '-90.000000\r\n0.000000\r\n' && B.files['mobile.ata'] === '5.000000\r\n5.215909\r\n' ? 'PASS' : 'FAIL' });
+
+    const zip = makeZip(A.files);
+    const txt = new TextDecoder('latin1').decode(zip);
+    const dv = new DataView(zip.buffer);
+    const names = Object.keys(A.files);
+    const eocd = zip.length - 22;
+    const crcOk = crc32(new TextEncoder().encode('123456789')) === 0xCBF43926;
+    const ok = txt.startsWith('PK\x03\x04') && names.every((n) => txt.includes(n)) && crcOk
+      && dv.getUint32(eocd, true) === 0x06054b50 && dv.getUint16(eocd + 10, true) === names.length
+      && dv.getUint32(dv.getUint32(eocd + 16, true), true) === 0x02014b50;
+    add({ name: '19c OXTS makeZip structure + CRC32', expected: `PK header, ${names.length} names, crc32("123456789")=cbf43926`, got: `${zip.length} bytes, crc ${crc32(new TextEncoder().encode('123456789')).toString(16)}`,
+          errText: '', tol: 'exact', extra: '', status: ok ? 'PASS' : 'FAIL' });
+
+    const Z = buildOxtsFiles({ primary: [0.0000001, -0.0000001, 0], primaryAccMm: [1, 1, 1] });
+    add({ name: '19d OXTS never writes negative zero', expected: '0.000000 x3', got: JSON.stringify(Z.files['mobile.gap']), errText: '', tol: 'exact', extra: '',
+          status: Z.files['mobile.gap'] === '0.000000\r\n0.000000\r\n0.000000\r\n' ? 'PASS' : 'FAIL' });
+    let threw = false; try { buildOxtsFiles({ primary: [NaN, 0, 0] }); } catch { threw = true; }
+    add({ name: '19e OXTS export rejects a missing/non-finite primary', expected: 'throws', got: threw ? 'throws' : 'no error', errText: '', tol: '', extra: '', status: threw ? 'PASS' : 'FAIL' });
+  }
 } catch (e) {
   add({ name: 'EXCEPTION', expected: '', got: String((e && e.stack) || e), errText: '', tol: '', status: 'FAIL' });
 }
