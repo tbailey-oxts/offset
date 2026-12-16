@@ -330,6 +330,16 @@ try {
     vr('20n Guided: 1 run, loop gap 400 mm -> more (estimate ±179)', g([[500, 1150, 980]], [400]), 'more');
     vr('20o Guided: 2 runs agreeing within 50 mm -> done', g([[500, 1150, 980], [530, 1170, 960]], [80, 120]), 'done', (r) => r.runs === 2 && Math.round(r.sum.points[0][0].mean) === 515);
     vr('20p Guided: 2 runs 120 mm apart -> more', g([[500, 1150, 980], [620, 1150, 980]], [80, 80]), 'more');
+    {
+      const dual = (pts, gaps) => pts.map((p, i) => ({ id: i + 1, points: p, baselines: [], gapMm: gaps[i] }));
+      vr('20r Guided: 2 antennas, gap 380 mm (estimate ±170) -> done under the 200 mm dual target', dual([[[500, 1150, 980], [-600, 1150, 980]]], [380]), 'done', (r) => r.limitMm === 200);
+      vr('20s Guided: 1 antenna, gap 380 mm (estimate ±170) -> more under the 150 mm target', g([[500, 1150, 980]], [380]), 'more');
+      const bigGap = { hasLoop: true, values: { points: [[0, 0, 0], [1, 0, 0]] }, quality: 'fair', loopGapMm: 380, warnings: ['Loop closure: the loop missed by 380 mm — either it wasn\'t returned to the exact start spot, or drift was high.'] };
+      const p2 = GD.runProblem(bigGap, 2), p1 = GD.runProblem({ ...bigGap, values: { points: [[0, 0, 0]] } }, 1);
+      add({ name: '20t Guided: 380 mm loop gap accepted for 2 antennas, redone for 1', expected: 'null / reason', got: `${p2} / ${p1 ? 'reason' : p1}`, errText: '', tol: 'exact', status: p2 === null && p1 ? 'PASS' : 'FAIL' });
+      const tilted = { ...bigGap, loopGapMm: 80, warnings: ['Loop closure: the phone was put back tilted 3.0° from how it started — return it to exactly the same position.'] };
+      add({ name: '20u Guided: tilted return still redone for 2 antennas', expected: 'reason', got: String(GD.runProblem(tilted, 2)), errText: '', tol: 'exact', status: GD.runProblem(tilted, 2) ? 'PASS' : 'FAIL' });
+    }
     vr('20q Guided: estimates match the 8 scored loops (all covered)', [], 'more', () => [[66, 50], [77, 64], [77, 52], [86, 76], [149, 94], [623, 160], [702, 275], [782, 157]].every(([gap, err]) => GD.runEstimateMm(gap) >= err));
     {
       const t = GD.describePoint([-540, 1150, 980], 62);

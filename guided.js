@@ -5,7 +5,9 @@ const V = new URL(import.meta.url).searchParams.get('v') || Date.now();
 const { summarize } = await import(`./session.js?v=${V}`);
 const { buildOxtsFiles } = await import(`./oxtsexport.js?v=${V}`);
 
-export const GOOD_ENOUGH_MM = 150;   // every axis of every antenna: suggested accuracy at or below this
+export const GOOD_ENOUGH_MM = 150;   // every axis of every antenna: suggested accuracy at or below this (1 antenna)
+export const DUAL_GOOD_ENOUGH_MM = 200; // the same for 2-antenna runs: a longer route, harder to get as tight
+export const limitMm = (nAntennas) => (nAntennas >= 2 ? DUAL_GOOD_ENOUGH_MM : GOOD_ENOUGH_MM);
 export const MIN_RUNS = 3;           // runs needed before an accuracy figure exists
 export const MAX_RUNS = 5;           // give up (honestly) after this many good runs
 export const AUTO_STOP_STILL_S = 2;  // still back at the cradle for this long -> stop by itself
@@ -29,25 +31,26 @@ function estimateSummary(runs) {
 }
 
 // runs: [{ id, points: [[x,y,z] mm, ...], baselines, gapMm }] (good runs only).
-// 1 run: done when its own estimate (loop gap) is within GOOD_ENOUGH_MM. 2 runs: done when both estimates
+// 1 run: done when its own estimate (loop gap) is within the target (limitMm: 150 mm for 1 antenna, 200 mm for 2). 2 runs: done when both estimates
 // pass and they agree within AGREE_MM on every axis. From 3 runs: the session statistics, as before.
 // -> { status: 'done' | 'more' | 'giveup', runs, used, worstMm, sum, basis: 'estimate' | 'repeat' }
 export function guidedVerdict(runs) {
+  const lim = limitMm(runs.length ? runs[0].points.length : 1);
   if (runs.length >= 1 && runs.length <= 2) {
     const ests = runs.map((r) => runEstimateMm(r.gapMm));
     const agree = runs.length === 1 || runs[0].points.every((p, i) => p.every((x, a) => Math.abs(x - runs[1].points[i][a]) <= AGREE_MM));
-    if (ests.every((e) => Number.isFinite(e) && e <= GOOD_ENOUGH_MM) && agree) {
+    if (ests.every((e) => Number.isFinite(e) && e <= lim) && agree) {
       const sum = estimateSummary(runs);
       const worstMm = Math.max(...sum.points.flat().map((s) => s.suggested));
-      if (worstMm <= GOOD_ENOUGH_MM) return { status: 'done', runs: runs.length, used: runs.length, worstMm, sum, basis: 'estimate' };
+      if (worstMm <= lim) return { status: 'done', runs: runs.length, used: runs.length, worstMm, sum, basis: 'estimate', limitMm: lim };
     }
   }
   const sum = summarize(runs);
   const sug = sum.points.flat().map((s) => s.suggested);
   const worstMm = sug.length ? Math.max(...sug) : NaN;
-  const tight = sum.used.length >= MIN_RUNS && sum.points.length > 0 && sug.every((v) => Number.isFinite(v) && v <= GOOD_ENOUGH_MM);
+  const tight = sum.used.length >= MIN_RUNS && sum.points.length > 0 && sug.every((v) => Number.isFinite(v) && v <= lim);
   const status = tight ? 'done' : runs.length >= MAX_RUNS ? 'giveup' : 'more';
-  return { status, runs: runs.length, used: sum.used.length, worstMm, sum, basis: 'repeat' };
+  return { status, runs: runs.length, used: sum.used.length, worstMm, sum, basis: 'repeat', limitMm: lim };
 }
 
 // st: tracker state ({ count, stillFor }); N: antennas. Holds are counted in order: N antenna holds,
@@ -64,7 +67,10 @@ export function runProblem(run, N) {
     return N === 1 ? 'The hold at the antenna was not detected. Hold the phone completely still for a second there, and again back at the cradle.'
       : 'Not every antenna hold was detected. Hold the phone completely still for a second at each antenna, and again back at the cradle.';
   }
-  const loopWarn = w.filter((x) => /^(Loop closure|Survey):/.test(x));
+  // A loop that missed by more than the usual 150 mm warning is still fine when its own estimate is within
+  // the target (2-antenna loops are longer and drift more); tilt/heading warnings always mean a redo.
+  const gapOk = runEstimateMm(run.loopGapMm) <= limitMm(N);
+  const loopWarn = w.filter((x) => /^(Loop closure|Survey):/.test(x) && !(gapOk && /loop missed by/.test(x)));
   if (loopWarn.length) return loopWarn.map((x) => x.replace(/^(Loop closure|Survey):\s*/, '')).slice(0, 2).join(' ');
   if (run.quality === 'poor') return w.length ? w.slice(0, 2).join(' ') : 'The run was too unsteady to trust.';
   return null;
@@ -194,7 +200,7 @@ export function initGuided(api) {
       actions = btn('retry', 'Try again') + cancelHtml();
     } else if (step === 'giveup') {
       h = `<div class="g-ill-box">${warnSvg}</div><h2>Not as tight as we'd like</h2>
-        <p>After ${session.runs.length} runs the accuracy is about <b>±${Math.round(verdict.worstMm)} mm</b>, worse than the ${GOOD_ENOUGH_MM} mm target. You can save it as it is, or start again.</p>`;
+        <p>After ${session.runs.length} runs the accuracy is about <b>±${Math.round(verdict.worstMm)} mm</b>, worse than the ${verdict.limitMm} mm target. You can save it as it is, or start again.</p>`;
       actions = `<div class="g-row">${btn('exportAnyway', 'Export anyway')}${btn('again', 'Start again', 'g-sec')}</div>`;
     } else if (step === 'done') {
       h = `<div class="g-ill-box">${tickSvg}</div><h2>All done</h2>${doneHtml()}`;

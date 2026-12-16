@@ -1,6 +1,6 @@
 {
-  "version": "0.24",
+  "version": "0.25",
   "date": "2026-12-16",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup now finishes after one good run, using the run's own accuracy estimate."
+  "notes": "Guided setup: two-antenna runs pass at ±200 mm (one antenna stays at ±150 mm)."
 }
