@@ -35,6 +35,8 @@ In the session panel, **Export OXTS config** turns measured points into an OXTS 
 
 Caveat: the antenna separation is not stored in a file. The app shows it; type it into NAVconfig's Secondary Antenna page, ideally tape-measured to within ±5 mm, because OXTS needs that accuracy. This assumes the phone started seated on the INS, square to it.
 
+On Android the zip is saved to `Download/Offset/`. With the phone on adb (USB or wireless), `.\tools\pull-oxts.ps1` copies the newest export to the PC and unzips it into `.\mobile` (`-Dest <folder>` to choose, `-Connect <ip:port>` to run `adb connect` first).
+
 ## Android app
 
 A native wrapper (WebView around the same web files plus a full-rate sensor bridge) lives in `android/`. Browsers round sensor data and cap it at about 55 Hz; the app records full-rate, unrounded data.
