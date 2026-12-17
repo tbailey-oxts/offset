@@ -1,6 +1,6 @@
 {
-  "version": "0.30",
+  "version": "0.31",
   "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup: a switch under the direction dial flips between the 3D car view and the simple arrow view."
+  "notes": "Guided direction dial: the car stays put in the world as you turn or tilt the phone; clearer phone and INS drawing; shows whether motion sensors are live."
 }

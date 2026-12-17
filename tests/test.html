@@ -414,6 +414,14 @@ try {
           && Math.abs(VD.simpleDialPick(150 + 100 * Math.sin(0.5), 150 - 100 * Math.cos(0.5)) - 0.5 * 180 / Math.PI) < 1e-9;
         add({ name: '21h Dial scene: dragging picks the angle under the finger (flat, on its side, tilted); picture has no NaN', expected: '< 0.01°', got: `worst ${worst.toFixed(4)}° ${bad}`, errText: '', tol: '0.01°', status: worst < 0.01 && svgOk ? 'PASS' : 'FAIL' });
       }
+      {
+        // Dial follows the phone: front set straight ahead, phone turned 90° left (flat) -> front now at the phone's right.
+        const ft = new VD.FrontTracker([0, 1, 0], VD.FLAT_UP), b = [0.003, -0.002, 0.004];
+        let t = 0; const feed = (w, n) => { for (let i = 0; i < n; i++) { ft.add({ t, ax: 0, ay: 0, az: 9.81, gx: w[0] + b[0], gy: w[1] + b[1], gz: w[2] + b[2] }); t += 0.01; } };
+        feed([0, 0, 0], 100); feed([0, 0, Math.PI / 2], 100); feed([0, 0, 0], 300);
+        const d = ft.deg();
+        add({ name: '21i Dial follows the phone: turned 90° left, car stays put (front now at +90), no creep while still', expected: '90 ±2', got: d.toFixed(2), errText: '', tol: '2°', status: Math.abs(d - 90) < 2 ? 'PASS' : 'FAIL' });
+      }
       const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);
       const attB = tB.result ? VD.vehicleAttitude(VD.rowsFromUp(tB.result.up0), VD.devToDial(tB.result.fDev, VD.rowsFromUp(tB.result.up0))).map((q) => VD.squareDeg(q)) : [];
       add({ name: '21g Point the phone: INS on its side, phone tipped flat -> .vat 0/0/90', expected: '[0,0,90]', got: `${tB.state} ${JSON.stringify(attB)}`, errText: '', tol: 'exact', status: tB.state === 'done' && attB.join() === '0,0,90' ? 'PASS' : 'FAIL' });

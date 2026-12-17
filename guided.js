@@ -221,7 +221,7 @@ export function initGuided(api) {
   };
   const vehicle = () => ({ fwd: session.fwd, up: runsUp() });
   const heading = () => { const d = okV3(session.fwd) ? VD.devToDial(session.fwd, VD.rowsFromUp(runsUp())) : 0; return Number.isFinite(d) ? d : 0; };
-  let dialDeg = 0, dialUp = VD.FLAT_UP, liveUp = null, pointed = null, sense = null, tracker = null, pointMsg = '';
+  let ft = null, senseMsg = '', senseT0 = 0, dialDeg = 0, dialUp = VD.FLAT_UP, liveUp = null, pointed = null, sense = null, tracker = null, pointMsg = '';
   const attemptSteps = ['seat', 'calib', 'move', 'bad'];
 
   // ---- screens
@@ -257,9 +257,11 @@ export function initGuided(api) {
         dialUp = liveUp || (okV3(session.fwdUp) ? session.fwdUp : VD.FLAT_UP);
         const d = okV3(session.fwd) ? VD.devToDial(session.fwd, VD.rowsFromUp(dialUp)) : 0;
         dialDeg = Number.isFinite(d) ? dialHeading(d) : 0;
+        if (!ft) ft = new VD.FrontTracker(VD.dialToDev(dialDeg, VD.rowsFromUp(dialUp)), dialUp);
+        else { dialUp = ft.up; const e = ft.deg(); if (Number.isFinite(e)) dialDeg = Math.round(e); }
       }
       h = `<h2>Which way is the front of the vehicle?</h2><p id="gDialNote">${pointed ? 'Measured from how you turned the phone. Drag the arrow if it looks wrong, then press Next.' : dialNote(dialUp)}</p>
-        <div class="g-dial-box">${dialSvg(simpleDial, dialDeg, dialUp)}</div>`;
+        <div class="g-dial-box">${dialSvg(simpleDial, dialDeg, dialUp)}</div><p id="gSenseMsg" class="g-note">${esc(senseMsg)}</p>`;
       actions = `<div class="g-row">${btn('fwdOk', 'Next')}${btn('point', 'Point the phone instead', 'g-sec')}</div>`;
     } else if (step === 'pointIntro') {
       h = `<div class="g-ill-box">${axleSvg}</div><h2>Point the phone along the vehicle</h2>
@@ -320,6 +322,8 @@ export function initGuided(api) {
     if (step === 'vehicle') wireDial();
   }
 
+  let lastDragT = 0;
+  window.addEventListener('pointerup', () => { dragging = false; });
   let dragging = false, simpleDial = lsGet(DIAL_KEY) === 'simple';
   const dialNote = (up) => (simpleDial ? simpleNote(up) : carNote(up));
   function redrawDial() { const g = $('gScene'); if (g) g.innerHTML = scene(simpleDial, dialUp, dialDeg); }
@@ -330,7 +334,7 @@ export function initGuided(api) {
       const h = dialHeading(deg);
       if (h === dialDeg) return;
       if (h % 90 === 0) { try { navigator.vibrate?.(15); } catch { /* optional */ } }
-      dialDeg = h; redrawDial();
+      dialDeg = h; ft?.setDial(h); redrawDial();
     };
     const fromPointer = (e) => {
       const ctm = svg.getScreenCTM();
@@ -339,13 +343,15 @@ export function initGuided(api) {
       const d = simpleDial ? VD.simpleDialPick(q.x, q.y) : VD.dialPick(dialUp, q.x, q.y);
       if (Number.isFinite(d)) set(d);
     };
-    svg.addEventListener('pointerdown', (e) => { dragging = true; svg.setPointerCapture(e.pointerId); fromPointer(e); });
+    // While a finger is on the dial the sensors don't move the picture. Any way the touch can end clears that,
+    // and so does a second without movement, so the picture can never get stuck ignoring the phone.
+    svg.addEventListener('pointerdown', (e) => { dragging = true; lastDragT = performance.now(); try { svg.setPointerCapture(e.pointerId); } catch { /* */ } fromPointer(e); });
     const end = () => { dragging = false; };
-    svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
-    svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) fromPointer(e); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) svg.addEventListener(ev, end);
+    svg.addEventListener('pointermove', (e) => { if (dragging) { lastDragT = performance.now(); fromPointer(e); } });
     svg.addEventListener('keydown', (e) => {
       const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
-      if (d) { e.preventDefault(); const w = (((dialDeg + d * (e.shiftKey ? 15 : 1)) + 180) % 360 + 360) % 360 - 180; dialDeg = w === -180 ? 180 : w; redrawDial(); }
+      if (d) { e.preventDefault(); const w = (((dialDeg + d * (e.shiftKey ? 15 : 1)) + 180) % 360 + 360) % 360 - 180; dialDeg = w === -180 ? 180 : w; ft?.setDial(dialDeg); redrawDial(); }
     });
   }
 
@@ -380,6 +386,7 @@ export function initGuided(api) {
     step = next; confirmCancel = false;
     if (next !== 'move') { curCount = 0; flashK = 0; }
     if (next === 'vehicle' && !['point', 'pointIntro', 'vehicle'].includes(was)) pointed = null;
+    if (next !== 'vehicle' || was !== 'vehicle') ft = null;
     if (['vehicle', 'point', 'pointIntro'].includes(next)) startSense(); else stopSense();
     render();
   }
@@ -389,14 +396,15 @@ export function initGuided(api) {
   async function startSense() {
     if (sense) return;
     const cap = new Capture({ onSample: onSense, onError: () => stopSense() });
-    sense = cap; senseBuf = [];
+    sense = cap; senseBuf = []; senseT0 = performance.now(); senseMsg = '';
     try { await cap.start(); } catch {
       if (sense === cap) sense = null;
       if (step === 'point') { pointMsg = 'Couldn\'t read the motion sensors — use the dial instead.'; const m = $('gPointMsg'); if (m) m.textContent = pointMsg; }
+      senseMsg = 'Motion sensors not available, so the picture won\'t follow the phone.'; const sm = $('gSenseMsg'); if (sm) sm.textContent = senseMsg;
       return;
     }
     if (sense !== cap) { cap.stop(); return; }
-    senseTimer = setInterval(senseTick, 300);
+    senseTimer = setInterval(senseTick, 100);
   }
   function stopSense() {
     clearInterval(senseTimer); senseTimer = null;
@@ -405,6 +413,7 @@ export function initGuided(api) {
   function onSense(s) {
     senseBuf.push(s);
     while (senseBuf.length && senseBuf[0].t < s.t - 0.6) senseBuf.shift();
+    if (step === 'vehicle' && ft && !pointed) ft.add(s);
     if (step === 'point' && tracker) {
       const before = tracker.state;
       tracker.add(s);
@@ -421,17 +430,22 @@ export function initGuided(api) {
       if (bar && tracker) bar.style.width = (tracker.state === 'cradle' ? Math.min(1, stillFrac()) * 100 : tracker.moved ? 100 : 0).toFixed(0) + '%';
       return;
     }
-    if (step !== 'vehicle' || pointed || dragging || senseBuf.length < 5) return;
-    const n = senseBuf.length, m = [0, 1, 2].map((i) => senseBuf.reduce((t, q) => t + [q.ax, q.ay, q.az][i], 0) / n);
-    const g = Math.hypot(...m);
-    if (g < 5) return;
-    const up = m.map((v) => v / g);
+    if (dragging && performance.now() - lastDragT > 1000) dragging = false;
+    if (step === 'vehicle' && !pointed) {
+      const live = ft && ft.n > 0, msg = live ? 'Motion sensors live — the picture follows the phone.' : performance.now() - senseT0 > 2500 ? 'No motion sensor readings yet, so the picture won\'t follow the phone.' : '';
+      if (msg !== senseMsg && !(senseMsg && !sense)) { senseMsg = msg; const sm = $('gSenseMsg'); if (sm) sm.textContent = msg; }
+    }
+    if (step !== 'vehicle' || pointed || dragging || !ft || !ft.n) return;
+    // the picture follows the phone: gravity tilts it, the gyro keeps the car pointing the same way in the world
+    const up = ft.up, d = ft.deg();
     liveUp = up;
-    if (Math.acos(Math.min(1, up[0] * dialUp[0] + up[1] * dialUp[1] + up[2] * dialUp[2])) * 180 / Math.PI < 4) return;
-    dialUp = up;
+    const tilt = Math.acos(Math.min(1, up[0] * dialUp[0] + up[1] * dialUp[1] + up[2] * dialUp[2])) * 180 / Math.PI;
+    if (!Number.isFinite(d) || (tilt < 1 && Math.abs(((d - dialDeg + 540) % 360) - 180) < 0.5)) return;
+    const kindChanged = VD.mountKind(up) !== VD.mountKind(dialUp);
+    dialUp = up; dialDeg = Math.round(d * 2) / 2;
     redrawDial();
     const note = $('gDialNote');
-    if (note) note.innerHTML = dialNote(dialUp);
+    if (note && kindChanged) note.innerHTML = dialNote(dialUp);
   }
   const stillFrac = () => { const w = senseBuf.filter((q) => q.t >= senseBuf[senseBuf.length - 1].t - 1); return w.length > 5 && w[w.length - 1].t - w[0].t > 0.5 ? (w[w.length - 1].t - w[0].t) : 0; };
 
@@ -478,6 +492,7 @@ export function initGuided(api) {
     const act = e.target.closest('[data-g]')?.dataset.g;
     if (!act) return;
     if (act === 'fwdOk') {
+      dialDeg = dialHeading(dialDeg);
       session.fwd = VD.dialToDev(dialDeg, VD.rowsFromUp(dialUp)).map((v) => Math.round(v * 1e5) / 1e5);
       session.fwdUp = dialUp.map((v) => Math.round(v * 1e5) / 1e5);
       pointed = null; save();

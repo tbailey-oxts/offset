@@ -193,9 +193,18 @@ export function dialScene(up, deg) {
   // INS and phone (solid, back faces culled)
   const solid = (box, fill, topFill) => boxFaces(box).filter((F) => dot(v.L(F.n), v.c) > 1e-6)
     .map((F) => `<polygon points="${pts(F.q.map(v.L))}" fill="${F.top && topFill ? topFill : fill}" stroke="var(--text)" stroke-width="1.5" stroke-linejoin="round"/>`).join('');
-  h += solid(INS_BOX, '#b9bcc4', '#d3d6dc') + solid(PHONE_BOX, 'var(--panel)', '#27313d');
-  const notch = P(v.L([-0.24, 0.24, 0.1])); // top of the phone
-  h += `<circle cx="${notch[0].toFixed(1)}" cy="${notch[1].toFixed(1)}" r="3.5" fill="#fff"/>`;
+  // INS: grey box with its name on the part the phone doesn't cover. Phone: dark body, light screen, camera at the top.
+  h += solid(INS_BOX, '#8f949c', '#b9bdc4');
+  if (dot(v.L([0, 0, 1]), v.c) > 0.15) {
+    const t = P(v.L([0.2, 0.75, 0]));
+    h += `<text x="${t[0].toFixed(1)}" y="${t[1].toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="700" fill="#3a3f47">INS</text>`;
+  }
+  h += solid(PHONE_BOX, '#2b2f36', '#2b2f36');
+  if (dot(v.L([0, 0, 1]), v.c) > 0.05) {
+    h += `<polygon points="${pts([[-0.55, -1.1, 0.1], [0.07, -1.1, 0.1], [0.07, 0.2, 0.1], [-0.55, 0.2, 0.1]].map(v.L))}" fill="#dfe9f5"/>`;
+    const a = P(v.L([-0.32, 0.27, 0.1])), b = P(v.L([-0.16, 0.27, 0.1]));
+    h += `<path d="M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}" stroke="#dfe9f5" stroke-width="3" stroke-linecap="round"/>`;
+  }
   // the front arrow, always on top
   const A = [[1.7, -0.18], [4.3, -0.18], [4.3, -0.62], [5.4, 0], [4.3, 0.62], [4.3, 0.18], [1.7, 0.18]].map(([a, b]) => C(a, b, zA));
   h += `<polygon points="${pts(A)}" fill="var(--accent)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>`;
@@ -255,6 +264,33 @@ export class PointTracker {
     this.result = { fDev: unit(this.R.map((row) => dot(row, top))), up0: this.up0 };
     this.state = 'done';
     return this.state;
+  }
+}
+// Keeps the vehicle front fixed in the world while the phone is turned: the gyro turns it in phone axes, gravity keeps
+// it horizontal. Not turned while the phone is still (and the gyro offset is learnt then), so it does not creep.
+export class FrontTracker {
+  constructor(f, up) { this.up = unit(okVec(up) ? up : FLAT_UP); this.f = this.flat(f); this.bias = [0, 0, 0]; this.buf = []; this.lastT = null; this.n = 0; }
+  flat(f) { const h = add(f, mulS(this.up, -dot(f, this.up))); return norm(h) > 1e-6 ? unit(h) : rowsFromUp(this.up)[1]; }
+  setDial(deg) { this.f = dialToDev(deg, rowsFromUp(this.up)); }
+  deg() { return devToDial(this.f, rowsFromUp(this.up)); }
+  add(s) {
+    this.n++;
+    const a = [s.ax, s.ay, s.az], g = norm(a);
+    if (g > 5) this.up = unit(add(mulS(this.up, 0.92), mulS(a, 0.08 / g)));
+    this.buf.push(s);
+    while (this.buf.length && this.buf[0].t < s.t - 0.5) this.buf.shift();
+    const dt = this.lastT === null ? 0 : Math.min(0.1, Math.max(0, s.t - this.lastT));
+    this.lastT = s.t;
+    const w0 = this.buf[0];
+    const still = this.buf.length >= 5 && s.t - w0.t >= 0.4 && stillnessOf(this.buf).still;
+    if (still) {
+      const n = this.buf.length, m = ['gx', 'gy', 'gz'].map((k) => this.buf.reduce((t, q) => t + q[k], 0) / n);
+      this.bias = this.bias.map((b, i) => b * 0.98 + m[i] * 0.02);
+    } else if (dt > 0) {
+      const R = expo([s.gx - this.bias[0], s.gy - this.bias[1], s.gz - this.bias[2]], dt);
+      this.f = [0, 1, 2].map((j) => R[0][j] * this.f[0] + R[1][j] * this.f[1] + R[2][j] * this.f[2]); // R^T f
+    }
+    this.f = this.flat(this.f);
   }
 }
 function mul(A, B) { return A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j])); }
