@@ -1,6 +1,6 @@
 {
-  "version": "0.29",
+  "version": "0.30",
   "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup: the direction dial shows the INS, phone and a car that turns with the arrow; point-the-phone has its own how-to screen; Start again is always at the bottom; update notices show in Guided too."
+  "notes": "Guided setup: a switch under the direction dial flips between the 3D car view and the simple arrow view."
 }

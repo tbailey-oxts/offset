@@ -410,7 +410,8 @@ try {
           if (!(e <= worst)) { worst = e; bad = `${JSON.stringify(u)} ${d}`; }
           if (!(x > 0 && x < 300 && y > 0 && y < 300)) { worst = Infinity; bad = `off picture ${JSON.stringify(u)} ${d}`; }
         }
-        const svgOk = VD.dialScene(SIDE, 30).includes('<polygon') && !VD.dialScene(SIDE, 30).includes('NaN');
+        const svgOk = VD.dialScene(SIDE, 30).includes('<polygon') && !VD.dialScene(SIDE, 30).includes('NaN') && !VD.simpleDialScene(SIDE, 30).includes('NaN')
+          && Math.abs(VD.simpleDialPick(150 + 100 * Math.sin(0.5), 150 - 100 * Math.cos(0.5)) - 0.5 * 180 / Math.PI) < 1e-9;
         add({ name: '21h Dial scene: dragging picks the angle under the finger (flat, on its side, tilted); picture has no NaN', expected: '< 0.01°', got: `worst ${worst.toFixed(4)}° ${bad}`, errText: '', tol: '0.01°', status: worst < 0.01 && svgOk ? 'PASS' : 'FAIL' });
       }
       const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);

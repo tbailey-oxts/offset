@@ -61,6 +61,49 @@ export function vehicleAttitude(rows, deg) {
   return [Math.atan2(fI[1], fI[0]) * D, Math.asin(Math.max(-1, Math.min(1, -fI[2]))) * D, Math.atan2(rI[2], dI[2]) * D];
 }
 
+// ---- The simple dial (v0.28 look): a circle seen from above with the phone outline and a red arrow.
+// Phone outline seen from above (level x, y; mm). Thickness exaggerated so an edge-on phone shows.
+const PH = { w: 72, h: 150, t: 26 };
+export function phoneOutline(rows) {
+  const proj = (c) => [dot(c, rows[0]), dot(c, rows[1])];
+  const corners = [];
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) corners.push([x * PH.w / 2, y * PH.h / 2, z * PH.t / 2]);
+  const screen = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => proj([x * PH.w / 2, y * PH.h / 2, PH.t / 2]));
+  return { hull: hull(corners.map(proj)), screen, notch: proj([0, PH.h / 2 - 10, PH.t / 2]), normal: proj([0, 0, 1]) };
+}
+function hull(pts) { // monotone chain
+  const p = pts.map((q) => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of [...p].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+export function simpleDialScene(up, deg) {
+  const o = phoneOutline(rowsFromUp(up)), k = 0.62;
+  const P = ([u, v]) => `${(150 + k * u).toFixed(1)},${(150 - k * v).toFixed(1)}`;
+  const side = mountKind(up) !== 'flat';
+  let h = `<circle cx="150" cy="150" r="124" fill="var(--canvas)" stroke="var(--grid)" stroke-width="3"/>`;
+  h += [0, 90, 180, 270].map((a) => `<line x1="150" y1="30" x2="150" y2="42" stroke="var(--muted)" stroke-width="3" transform="rotate(${a} 150 150)"/>`).join('');
+  h += `<polygon points="${o.hull.map(P).join(' ')}" fill="var(--panel)" stroke="var(--text)" stroke-width="3" stroke-linejoin="round"/>`;
+  h += `<polygon points="${o.screen.map(P).join(' ')}" fill="none" stroke="${side ? 'var(--accent)' : 'var(--text)'}" stroke-width="${side ? 5 : 1.5}" stroke-linejoin="round"/>`;
+  if (side) {
+    const n = Math.hypot(o.normal[0], o.normal[1]) || 1, c = o.screen.reduce((t, q) => [t[0] + q[0] / 4, t[1] + q[1] / 4], [0, 0]);
+    const [lx, ly] = P([c[0] + 75 * o.normal[0] / n, c[1] + 75 * o.normal[1] / n]).split(',');
+    h += `<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="15" font-weight="700" fill="var(--accent)">screen</text>`;
+  }
+  const [nx, ny] = P(o.notch).split(',');
+  h += `<circle cx="${nx}" cy="${ny}" r="4" fill="var(--text)"/>`;
+  h += `<g transform="rotate(${deg} 150 150)"><line x1="150" y1="150" x2="150" y2="58" stroke="var(--accent)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M150 22 L170 52 H130 Z" fill="var(--accent)"/><circle cx="150" cy="150" r="9" fill="var(--accent)"/></g>`;
+  return h;
+}
+// Simple dial: angle of a point (viewBox units) around the centre; NaN near the centre.
+export function simpleDialPick(sx, sy) {
+  const dx = sx - 150, dy = sy - 150;
+  return Math.hypot(dx, dy) > 8 ? Math.atan2(dx, -dy) * 180 / Math.PI : NaN;
+}
+
 // ---- The dial scene: a window through the phone's screen onto the vehicle, drawn as SVG (no 3D library, works offline).
 // Camera looks through the screen and a little down and from behind the phone's bottom, so a flat INS gives a near
 // top-down view and an INS on its side an angled one with the ground still visible. Units: ~1 = 100 mm for the INS

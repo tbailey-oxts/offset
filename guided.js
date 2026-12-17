@@ -176,12 +176,18 @@ const seatSvg = `<svg class="g-ill" viewBox="0 0 160 150" role="img" aria-label=
 </svg>`;
 // Small arrow for "Vehicle front" lines (no numbers on purpose: it is an estimate).
 const miniArrow = (deg) => `<svg class="g-mini" viewBox="0 0 40 40" aria-hidden="true" style="transform:rotate(${deg}deg)"><path d="M20 4 L34 20 H25 V36 H15 V20 H6 Z" fill="currentColor"/></svg>`;
-const dialNote = (up) => (VD.mountKind(up) === 'flat'
+// Two looks for the dial, switchable at the bottom of the screen (kept between visits) to try both on people.
+const DIAL_KEY = 'offsetDialStyle';
+const simpleNote = (up) => (VD.mountKind(up) === 'flat'
+  ? 'With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. Roughly is fine.'
+  : 'The INS is on its side, so this is a <b>view from above</b> — the red edge is the phone\'s screen. Hold the phone in its cradle and drag the arrow to point at the <b>front of the vehicle</b>.');
+const carNote = (up) => (VD.mountKind(up) === 'flat'
   ? 'With the phone in its cradle on the INS, drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>. Roughly is fine.'
   : 'The INS is on its side. The picture is drawn as you see it through the phone\'s screen. Hold the phone in its cradle and drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>.');
 
 // The dial: the INS with the phone on it, a faint car and the red front arrow, all turning with your finger.
-const dialSvg = (deg, up) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0"><g id="gScene">${VD.dialScene(up, deg)}</g></svg>`;
+const scene = (simple, up, deg) => (simple ? VD.simpleDialScene(up, deg) : VD.dialScene(up, deg));
+const dialSvg = (simple, deg, up) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0"><g id="gScene">${scene(simple, up, deg)}</g></svg>`;
 // Helper picture for "point the phone": faint car from above, two axles with wheels, the phone square to them.
 const axleSvg = `<svg class="g-ill" viewBox="0 0 160 170" role="img" aria-label="Car from above with two axles; the phone lies on its centre line, top towards the front, square to the axles">
   <rect x="42" y="22" width="76" height="140" rx="26" fill="none" stroke="var(--muted)" stroke-opacity=".45" stroke-width="2.5"/>
@@ -236,7 +242,8 @@ export function initGuided(api) {
       return `<div class="g-confirm"><p>Discard your ${session.runs.length} saved run${session.runs.length === 1 ? '' : 's'} and start again?</p>
         <div class="g-row">${btn('cancelYes', 'Yes, start again', 'g-sec danger')}${btn('cancelNo', 'Keep going', 'g-sec')}</div></div>`;
     }
-    return link('cancel', 'Start again') + (busy ? '' : link('advanced', 'Switch to Advanced'));
+    return link('cancel', 'Start again') + (busy ? '' : link('advanced', 'Switch to Advanced'))
+      + (step === 'vehicle' ? link('dialStyle', simpleDial ? 'Show 3D car view' : 'Show simple view') : '');
   }
 
   function render() {
@@ -252,7 +259,7 @@ export function initGuided(api) {
         dialDeg = Number.isFinite(d) ? dialHeading(d) : 0;
       }
       h = `<h2>Which way is the front of the vehicle?</h2><p id="gDialNote">${pointed ? 'Measured from how you turned the phone. Drag the arrow if it looks wrong, then press Next.' : dialNote(dialUp)}</p>
-        <div class="g-dial-box">${dialSvg(dialDeg, dialUp)}</div>`;
+        <div class="g-dial-box">${dialSvg(simpleDial, dialDeg, dialUp)}</div>`;
       actions = `<div class="g-row">${btn('fwdOk', 'Next')}${btn('point', 'Point the phone instead', 'g-sec')}</div>`;
     } else if (step === 'pointIntro') {
       h = `<div class="g-ill-box">${axleSvg}</div><h2>Point the phone along the vehicle</h2>
@@ -313,8 +320,9 @@ export function initGuided(api) {
     if (step === 'vehicle') wireDial();
   }
 
-  let dragging = false;
-  function redrawDial() { const g = $('gScene'); if (g) g.innerHTML = VD.dialScene(dialUp, dialDeg); }
+  let dragging = false, simpleDial = lsGet(DIAL_KEY) === 'simple';
+  const dialNote = (up) => (simpleDial ? simpleNote(up) : carNote(up));
+  function redrawDial() { const g = $('gScene'); if (g) g.innerHTML = scene(simpleDial, dialUp, dialDeg); }
   function wireDial() {
     const svg = $('gDial');
     if (!svg) return;
@@ -328,7 +336,7 @@ export function initGuided(api) {
       const ctm = svg.getScreenCTM();
       if (!ctm) return;
       const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-      const d = VD.dialPick(dialUp, q.x, q.y);
+      const d = simpleDial ? VD.simpleDialPick(q.x, q.y) : VD.dialPick(dialUp, q.x, q.y);
       if (Number.isFinite(d)) set(d);
     };
     svg.addEventListener('pointerdown', (e) => { dragging = true; svg.setPointerCapture(e.pointerId); fromPointer(e); });
@@ -478,6 +486,7 @@ export function initGuided(api) {
       else go('seat');
     }
     else if (act === 'vehicle') go('vehicle');
+    else if (act === 'dialStyle') { simpleDial = !simpleDial; lsSet(DIAL_KEY, simpleDial ? 'simple' : '3d'); render(); }
     else if (act === 'point') { tracker = null; pointMsg = ''; go('pointIntro'); }
     else if (act === 'pointGo') { tracker = new VD.PointTracker(); pointMsg = ''; pointed = null; go('point'); }
     else if (act === 'pointCancel') { tracker = null; go('vehicle'); }
