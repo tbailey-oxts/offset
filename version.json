@@ -1,6 +1,6 @@
 {
-  "version": "0.26",
+  "version": "0.27",
   "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup starts by asking which way the vehicle faces; the export's .vat heading follows it."
+  "notes": "Guided setup: drag an arrow round a dial to show which way the vehicle faces (any angle; clicks to square)."
 }

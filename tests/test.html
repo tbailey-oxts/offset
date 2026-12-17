@@ -356,6 +356,15 @@ try {
         && t2.join(' | ') === '1.00 m ahead · 0.00 m right · 0.00 m up | 0.00 m ahead · 1.00 m left · 0.00 m up | 1.00 m behind · 0.00 m right · 0.00 m up | 0.00 m ahead · 1.00 m right · 0.00 m up';
       add({ name: '20x Guided: four directions -> .vat 0/90/180/-90; a point 1 m along the phone top reads ahead/left/behind/right', expected: '0,90,180,-90', got: vats.join() + ' | ' + t2.join(' | '), errText: '', tol: 'exact', status: okV ? 'PASS' : 'FAIL' });
     }
+    {
+      const d = [3, -5, 7, 33.4, 87, 95, 175, -178, 184, 271, -100].map(GD.dialHeading);
+      const want = '0,0,7,33,90,90,180,180,180,-90,-100';
+      add({ name: '20y Guided: dial -> whole degrees, clicks to square within 6°', expected: want, got: d.join(), errText: '', tol: 'exact', status: d.join() === want ? 'PASS' : 'FAIL' });
+      const f = GD.guidedExport({ points: [[0, 1000, 0].map((v) => ({ mean: v, suggested: 80 }))] }, 33).built.files;
+      const okA = f['mobile.vat'] === '33.000000\r\n0.000000\r\n0.000000\r\n' && f['mobile.vaa'] === '10.000000\r\n5.000000\r\n5.000000\r\n';
+      const t = GD.describePoint([0, 1000, 0], NaN, 33);
+      add({ name: '20z Guided: dial at 33° -> .vat 33, .vaa heading 10; 1 m along the phone top = 0.84 ahead, 0.54 left', expected: 'vat 33 / vaa 10 / 0.84 m ahead · 0.54 m left', got: JSON.stringify([f['mobile.vat'], f['mobile.vaa']]) + ' ' + t, errText: '', tol: 'exact', status: okA && t === '0.84 m ahead · 0.54 m left · 0.00 m up' ? 'PASS' : 'FAIL' });
+    }
     vr('20q Guided: estimates match the 8 scored loops (all covered)', [], 'more', () => [[66, 50], [77, 64], [77, 52], [86, 76], [149, 94], [623, 160], [702, 275], [782, 157]].every(([gap, err]) => GD.runEstimateMm(gap) >= err));
     {
       const t = GD.describePoint([-540, 1150, 980], 62);
