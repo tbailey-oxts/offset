@@ -365,6 +365,46 @@ try {
       const t = GD.describePoint([0, 1000, 0], NaN, 33);
       add({ name: '20z Guided: dial at 33° -> .vat 33, .vaa heading 10; 1 m along the phone top = 0.84 ahead, 0.54 left', expected: 'vat 33 / vaa 10 / 0.84 m ahead · 0.54 m left', got: JSON.stringify([f['mobile.vat'], f['mobile.vaa']]) + ' ' + t, errText: '', tol: 'exact', status: okA && t === '0.84 m ahead · 0.54 m left · 0.00 m up' ? 'PASS' : 'FAIL' });
     }
+    {
+      const VD = await import(`../vehicledir.js?v=${v}`);
+      const near = (a, b, t = 1e-6) => a.every((x, i) => Math.abs(x - b[i]) <= t);
+      const SIDE = [1, 0, 0]; // INS on its side, its right (Y) pointing up: phone x up
+      const R = VD.rowsFromUp(SIDE);
+      const b = VD.toBody([0, 500, 1000], R);
+      add({ name: '21a Side mount: 0.5 m forward, 1 m up -> INS X 0.5, INS Y 1.0 (Y points up)', expected: '[1000,500,0]', got: JSON.stringify(b.map(Math.round)), errText: '', tol: '1e-6', status: near(b, [1000, 500, 0]) ? 'PASS' : 'FAIL' });
+      const a1 = VD.vehicleAttitude(VD.rowsFromUp(VD.FLAT_UP), 33), a2 = VD.vehicleAttitude(R, 0);
+      add({ name: '21b Vehicle attitude: flat 33° -> [33,0,0]; on its side, Y up -> roll 90', expected: '[33,0,0] [0,0,90]', got: JSON.stringify([a1, a2].map((x) => x.map((y) => Math.round(y * 100) / 100))), errText: '', tol: '1e-6', status: near(a1, [33, 0, 0]) && near(a2, [0, 0, 90]) ? 'PASS' : 'FAIL' });
+      const sum = { points: [[0, 500, 1000].map((m) => ({ mean: m, suggested: 80 }))] };
+      const ex = GD.guidedExport(sum, { fwd: [0, 1, 0], up: SIDE });
+      const okE = ex.built.files['mobile.gap'] === '0.500000\r\n1.000000\r\n0.000000\r\n' && ex.built.files['mobile.vat'] === '0.000000\r\n0.000000\r\n90.000000\r\n'
+        && ex.mount === 'side' && GD.describePoint(ex.pts[0], NaN, ex.deg) === '0.50 m ahead · 0.00 m right · 1.00 m up';
+      add({ name: '21c Side mount export: .gap in INS axes, .vat roll 90, wording still ahead/up', expected: 'gap 0.5/1.0/0, vat 0/0/90', got: JSON.stringify([ex.built.files['mobile.gap'], ex.built.files['mobile.vat'], GD.describePoint(ex.pts[0], NaN, ex.deg)]), errText: '', tol: 'exact', status: okE ? 'PASS' : 'FAIL' });
+      const t2 = 2 * Math.PI / 180, TILT = [0, -Math.sin(t2), Math.cos(t2)]; // flat INS, nose 2° up
+      const ex2 = GD.guidedExport({ points: [[0, 1000, 0].map((m) => ({ mean: m, suggested: 80 }))] }, { fwd: [0, 1, 0], up: TILT });
+      const g2 = ex2.built.files['mobile.gap'].split('\r\n').map(Number);
+      add({ name: '21d Flat INS tilted 2°: .vat stays square, .gap corrected (1 m level -> 35 mm on INS Z)', expected: 'vat 0/0/0, |Z| 0.035', got: JSON.stringify([ex2.built.files['mobile.vat'], g2.slice(0, 3)]), errText: '', tol: '1 mm', status: ex2.built.files['mobile.vat'] === '0.000000\r\n0.000000\r\n0.000000\r\n' && Math.abs(Math.abs(g2[2]) - 0.0349) < 0.001 && Math.abs(g2[0] - 0.9994) < 0.001 ? 'PASS' : 'FAIL' });
+      let threw = false; try { GD.guidedExport(sum, { fwd: [0, 0, 1], up: VD.FLAT_UP }); } catch { threw = true; }
+      add({ name: '21e Direction set in a position where it is vertical -> asks to set it again', expected: 'throws', got: threw ? 'throws' : 'no error', errText: '', tol: 'exact', status: threw ? 'PASS' : 'FAIL' });
+      // Point the phone: still in the cradle, turn at a constant rate, still again (synthetic, 100 Hz, gyro bias added).
+      const rod = (w, t) => { const n = Math.hypot(...w), a = n * t; if (!a) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; const [x, y, z] = w.map((q) => q / n), c = Math.cos(a), s = Math.sin(a), C = 1 - c;
+        return [[c + x * x * C, x * y * C - z * s, x * z * C + y * s], [y * x * C + z * s, c + y * y * C, y * z * C - x * s], [z * x * C - y * s, z * y * C + x * s, c + z * z * C]]; };
+      const simPoint = (up0, w, T) => {
+        const tr = new VD.PointTracker(), bias = [0.002, -0.001, 0.003];
+        let t = 0;
+        const push = (Rk, wk) => { const g = [0, 1, 2].map((j) => 9.81 * (Rk[0][j] * up0[0] + Rk[1][j] * up0[1] + Rk[2][j] * up0[2]));
+          tr.add({ t, ax: g[0], ay: g[1], az: g[2], gx: wk[0] + bias[0], gy: wk[1] + bias[1], gz: wk[2] + bias[2] }); t += 0.01; };
+        for (let i = 0; i < 150; i++) push(rod(w, 0), [0, 0, 0]);
+        for (let i = 0; i < T * 100; i++) push(rod(w, i * 0.01), w);
+        for (let i = 0; i < 150; i++) push(rod(w, T), [0, 0, 0]);
+        return tr;
+      };
+      const tA = simPoint([0, 0, 1], [0, 0, Math.PI / 2], 1);
+      const dA = tA.result ? VD.devToDial(tA.result.fDev, VD.rowsFromUp(tA.result.up0)) : NaN;
+      add({ name: '21f Point the phone: flat INS, phone turned 90° left before laying it down -> front at -90', expected: '-90 ±2', got: `${tA.state} ${dA.toFixed(1)}`, errText: '', tol: '2°', status: tA.state === 'done' && Math.abs(dA + 90) < 2 ? 'PASS' : 'FAIL' });
+      const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);
+      const attB = tB.result ? VD.vehicleAttitude(VD.rowsFromUp(tB.result.up0), VD.devToDial(tB.result.fDev, VD.rowsFromUp(tB.result.up0))).map((q) => VD.squareDeg(q)) : [];
+      add({ name: '21g Point the phone: INS on its side, phone tipped flat -> .vat 0/0/90', expected: '[0,0,90]', got: `${tB.state} ${JSON.stringify(attB)}`, errText: '', tol: 'exact', status: tB.state === 'done' && attB.join() === '0,0,90' ? 'PASS' : 'FAIL' });
+    }
     vr('20q Guided: estimates match the 8 scored loops (all covered)', [], 'more', () => [[66, 50], [77, 64], [77, 52], [86, 76], [149, 94], [623, 160], [702, 275], [782, 157]].every(([gap, err]) => GD.runEstimateMm(gap) >= err));
     {
       const t = GD.describePoint([-540, 1150, 980], 62);

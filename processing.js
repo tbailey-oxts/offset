@@ -107,26 +107,30 @@ export function stillnessOf(samples) {
   return { still: a.std < 0.1 && gyroMag < 0.05, accStd: a.std, gyroMag };
 }
 
+// The level frame every result is given in, as rows [x, y, up] in device coordinates, from world up (device
+// coordinates, unit). Forward (y) = top of phone flattened to horizontal; if the phone is upright (top pointing
+// up), the back of the phone (-z) instead.
+export function levelFrame(up) {
+  let fwd = [0, 1, 0];
+  let fh = sub(fwd, scale(up, dot(fwd, up)));
+  if (norm(fh) < 0.35) { fwd = [0, 0, -1]; fh = sub(fwd, scale(up, dot(fwd, up))); }
+  const yw = unit(fh);
+  return { rows: [cross(yw, up), yw, up], fwd };
+}
+
 // Calibrate from stationary samples: gravity direction/magnitude, gyro bias, initial attitude.
 export function calibrate(still) {
   const a = meanStd(still, acc);
   const g = meanStd(still, gyr);
   const gMag = norm(a.mean);
   const up = unit(a.mean); // world up, in device coordinates
-
-  // Forward = top of phone flattened to horizontal. If the phone is upright
-  // (top pointing up) use the back of the phone (-z) instead.
-  let fwd = [0, 1, 0];
-  let fh = sub(fwd, scale(up, dot(fwd, up)));
-  if (norm(fh) < 0.35) { fwd = [0, 0, -1]; fh = sub(fwd, scale(up, dot(fwd, up))); }
-  const yw = unit(fh);
-  const xw = cross(yw, up);
-  const q0 = qFromRows([xw, yw, up]);
+  const { rows, fwd } = levelFrame(up);
+  const q0 = qFromRows(rows);
 
   // Chrome rounds readings to 0.1 m/s^2; native Android data is not rounded.
   const quantized = still.every((s) => [s.ax, s.ay, s.az].every((v) => Math.abs(v * 10 - Math.round(v * 10)) < 1e-6));
 
-  return { gMag, gyroBias: g.mean, q0, accStd: a.std, gyroStd: g.std, n: still.length, quantized,
+  return { gMag, gyroBias: g.mean, q0, rows, accStd: a.std, gyroStd: g.std, n: still.length, quantized,
            forwardAxis: fwd[1] === 1 ? 'top' : 'back' };
 }
 

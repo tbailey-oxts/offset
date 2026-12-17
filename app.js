@@ -205,6 +205,7 @@ function setCurrentRun(res, source, survey, single) {
     loopGapMm: res.loop && Number.isFinite(res.loop.gapMm) ? Math.round(res.loop.gapMm) : null,
     sensorCal: !!activeSensorCal(),
     hasLoop: !!res.loop,
+    up: res.cal && res.cal.rows ? res.cal.rows[2].map((v) => Math.round(v * 1e5) / 1e5) : null, // world up in phone axes at the start
     key: uiKey(), allowed: !String(source).startsWith('csv') || DEV_CONTRIBUTE, added: null,
   };
   updateAddButton();

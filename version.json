@@ -1,6 +1,6 @@
 {
-  "version": "0.27",
+  "version": "0.28",
   "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup: drag an arrow round a dial to show which way the vehicle faces (any angle; clicks to square)."
+  "notes": "Guided setup works with the INS on its side: the dial shows a view from above using gravity, and the export turns the antenna positions into INS axes. Backup: point the phone at the front of the vehicle."
 }

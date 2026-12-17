@@ -4,6 +4,8 @@
 const V = new URL(import.meta.url).searchParams.get('v') || Date.now();
 const { summarize } = await import(`./session.js?v=${V}`);
 const { buildOxtsFiles } = await import(`./oxtsexport.js?v=${V}`);
+const VD = await import(`./vehicledir.js?v=${V}`);
+const { Capture } = await import(`./capture.js?v=${V}`);
 
 export const GOOD_ENOUGH_MM = 150;   // every axis of every antenna: suggested accuracy at or below this (1 antenna)
 export const DUAL_GOOD_ENOUGH_MM = 200; // the same for 2-antenna runs: a longer route, harder to get as tight
@@ -92,7 +94,8 @@ export function dialHeading(deg) {
 // .vaa heading accuracy: a square mount is usually exact; a dial estimate is not.
 export const headingAccDeg = (h) => (h % 90 === 0 ? 5 : 10);
 
-// Offset point (INS axes: x right, y forward, z up) -> the vehicle's own axes, given the vehicle heading in INS axes.
+// Level-frame point (x right, y forward, z up, as the runs give it) -> the vehicle's own axes, given the dial angle
+// (vehicle front, clockwise from level y; for a flat INS that is the heading in INS axes).
 export function toVehicle(p, headingDeg = 0) {
   const r = headingDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
   const X = p[1], Y = p[0]; // INS forward, INS right
@@ -101,8 +104,8 @@ export function toVehicle(p, headingDeg = 0) {
 }
 
 const m2 = (mm) => (Math.abs(mm) / 1000).toFixed(2);
-// One antenna in plain words, relative to the INS along the vehicle's axes. p: [x right, y forward, z up] mm in INS axes;
-// accMm: worst-axis accuracy; headingDeg: the vehicle's heading in INS axes (VEHICLE_FWD).
+// One antenna in plain words, relative to the INS along the vehicle's axes. p: [x right, y forward, z up] mm, level frame;
+// accMm: worst-axis accuracy; headingDeg: dial angle of the vehicle front (VEHICLE_FWD for square ones).
 export function describePoint(p, accMm, headingDeg = 0) {
   const [x, y, z] = toVehicle(p, headingDeg);
   return `${m2(y)} m ${y >= 0 ? 'ahead' : 'behind'} · ${m2(x)} m ${x >= 0 ? 'right' : 'left'} · ${m2(z)} m ${z >= 0 ? 'up' : 'down'}`
@@ -110,10 +113,22 @@ export function describePoint(p, accMm, headingDeg = 0) {
 }
 
 // Files for the export from a verdict: primary = antenna 1, secondary = antenna 2 when measured.
-export function guidedExport(sum, headingDeg = 0) {
+// vehicle: { fwd: front of the vehicle in phone (= INS-fixed) axes, up: world up in phone axes during the runs },
+// or a plain dial angle for a flat INS. Points come out of the runs level; the files need them in INS axes, so
+// they are turned by the measured tilt (a flat INS: a small correction; on its side: a quarter turn), and .vat
+// gets the vehicle's heading, pitch and roll relative to the INS (vehicle assumed level when measured).
+export function guidedExport(sum, vehicle = 0) {
+  const v = typeof vehicle === 'number' ? { fwd: VD.dialToDev(vehicle, VD.rowsFromUp(VD.FLAT_UP)), up: VD.FLAT_UP } : vehicle || {};
+  const rows = VD.rowsFromUp(v.up);
+  const deg = Array.isArray(v.fwd) ? VD.devToDial(v.fwd, rows) : 0;
+  if (!Number.isFinite(deg)) throw new Error('The vehicle direction was set with the phone in a different position — set it again with the phone in its cradle.');
+  const dial = Math.round(deg * 10) / 10;
   const pts = sum.points.map((ax) => ax.map((s) => s.mean));
   const acc = sum.points.map((ax) => ax.map((s) => s.suggested));
-  return { pts, acc, built: buildOxtsFiles({ primary: pts[0], primaryAccMm: acc[0], secondary: pts[1] || null, vehicleHeadingDeg: headingDeg, vehicleHeadingAccDeg: headingAccDeg(headingDeg) }) };
+  const body = pts.map((p) => VD.toBody(p, rows)), bodyAcc = acc.map((a) => VD.accToBody(a, rows));
+  const att = VD.vehicleAttitude(rows, dial).map((a) => VD.squareDeg(a));
+  return { pts, acc, deg: dial, mount: VD.mountKind(v.up), att,
+    built: buildOxtsFiles({ primary: body[0], primaryAccMm: bodyAcc[0], secondary: body[1] || null, vehicleAttDeg: att, vehicleHeadingAccDeg: headingAccDeg(Math.round(dial)) }) };
 }
 
 // ---------------------------------------------------------------- UI
@@ -123,16 +138,21 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
-const blank = (fwd = null) => ({ n: 0, fwd, runs: [], nextId: 1 });
+// fwd: front of the vehicle in phone axes (set on the dial); fwdUp: world up in phone axes when it was set.
+const blank = (fwd = null, fwdUp = null) => ({ n: 0, fwd, fwdUp, runs: [], nextId: 1 });
+const okV3 = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 function loadSession() {
   try {
     const o = JSON.parse(lsGet(SESS_KEY));
     const okPt = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
-    const fwd = !o ? null : Number.isFinite(o.fwd) ? o.fwd : o.fwd in VEHICLE_FWD ? VEHICLE_FWD[o.fwd] : null;
-    if (!o || (o.n !== 1 && o.n !== 2) || !Array.isArray(o.runs)) return blank(fwd);
+    // v0.26 stored an edge name, v0.27 a dial angle (flat INS); both become a direction in phone axes.
+    const old = !o ? null : Number.isFinite(o.fwd) ? o.fwd : o.fwd in VEHICLE_FWD ? VEHICLE_FWD[o.fwd] : null;
+    const fwd = !o ? null : okV3(o.fwd) ? o.fwd : old !== null ? VD.dialToDev(old, VD.rowsFromUp(VD.FLAT_UP)) : null;
+    const fwdUp = o && okV3(o.fwdUp) ? o.fwdUp : null;
+    if (!o || (o.n !== 1 && o.n !== 2) || !Array.isArray(o.runs)) return blank(fwd, fwdUp);
     const runs = o.runs.filter((r) => r && Number.isFinite(r.id) && Array.isArray(r.points) && r.points.length === o.n && r.points.every(okPt))
-      .map((r) => ({ id: r.id, time: +r.time || 0, points: r.points, baselines: Array.isArray(r.baselines) ? r.baselines : [], quality: String(r.quality || ''), gapMm: Number.isFinite(r.gapMm) ? r.gapMm : null }));
-    return { n: o.n, fwd, runs, nextId: Math.max(+o.nextId || 1, ...runs.map((r) => r.id + 1), 1) };
+      .map((r) => ({ id: r.id, time: +r.time || 0, points: r.points, baselines: Array.isArray(r.baselines) ? r.baselines : [], quality: String(r.quality || ''), gapMm: Number.isFinite(r.gapMm) ? r.gapMm : null, up: okV3(r.up) ? r.up : null }));
+    return { n: o.n, fwd, fwdUp, runs, nextId: Math.max(+o.nextId || 1, ...runs.map((r) => r.id + 1), 1) };
   } catch { return blank(); }
 }
 
@@ -156,12 +176,31 @@ const seatSvg = `<svg class="g-ill" viewBox="0 0 160 150" role="img" aria-label=
 </svg>`;
 // Small arrow for "Vehicle front" lines (no numbers on purpose: it is an estimate).
 const miniArrow = (deg) => `<svg class="g-mini" viewBox="0 0 40 40" aria-hidden="true" style="transform:rotate(${deg}deg)"><path d="M20 4 L34 20 H25 V36 H15 V20 H6 Z" fill="currentColor"/></svg>`;
+// The phone as seen from above, for the dial (flat: the familiar outline; on its side: an edge with the screen marked).
+function phoneSvg(up) {
+  const o = VD.phoneOutline(VD.rowsFromUp(up)), k = 0.62;
+  const P = ([u, v]) => `${(150 + k * u).toFixed(1)},${(150 - k * v).toFixed(1)}`;
+  const side = VD.mountKind(up) !== 'flat';
+  let h = `<polygon points="${o.hull.map(P).join(' ')}" fill="var(--panel)" stroke="var(--text)" stroke-width="3" stroke-linejoin="round"/>`;
+  h += `<polygon points="${o.screen.map(P).join(' ')}" fill="none" stroke="${side ? 'var(--accent)' : 'var(--text)'}" stroke-width="${side ? 5 : 1.5}" stroke-linejoin="round"/>`;
+  if (side) {
+    const n = Math.hypot(o.normal[0], o.normal[1]) || 1, c = o.screen.reduce((t, q) => [t[0] + q[0] / 4, t[1] + q[1] / 4], [0, 0]);
+    const [lx, ly] = P([c[0] + 75 * o.normal[0] / n, c[1] + 75 * o.normal[1] / n]).split(',');
+    h += `<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="15" font-weight="700" fill="var(--accent)">screen</text>`;
+  }
+  const [nx, ny] = P(o.notch).split(',');
+  h += `<circle cx="${nx}" cy="${ny}" r="4" fill="var(--text)"/>`;
+  return h;
+}
+const dialNote = (up) => (VD.mountKind(up) === 'flat'
+  ? 'With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. Roughly is fine.'
+  : 'The INS is on its side, so this is a <b>view from above</b> — the red edge is the phone\'s screen. Hold the phone in its cradle and drag the arrow to point at the <b>front of the vehicle</b>.');
+
 // The dial: the phone in the middle (top = notch), an arrow to the rim the user drags round.
-const dialSvg = (deg) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0">
+const dialSvg = (deg, up) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0">
   <circle cx="150" cy="150" r="124" fill="var(--canvas)" stroke="var(--grid)" stroke-width="3"/>
   ${[0, 90, 180, 270].map((a) => `<line x1="150" y1="30" x2="150" y2="42" stroke="var(--muted)" stroke-width="3" transform="rotate(${a} 150 150)"/>`).join('')}
-  <rect x="124" y="104" width="52" height="92" rx="9" fill="var(--panel)" stroke="var(--text)" stroke-width="3"/>
-  <rect x="141" y="110" width="18" height="5" rx="2.5" fill="var(--text)"/>
+  <g id="gDialPhone">${phoneSvg(up)}</g>
   <g id="gDialArrow" transform="rotate(${deg} 150 150)">
     <line x1="150" y1="150" x2="150" y2="58" stroke="var(--accent)" stroke-width="7" stroke-linecap="round"/>
     <path d="M150 22 L170 52 H130 Z" fill="var(--accent)"/>
@@ -181,15 +220,22 @@ export function initGuided(api) {
   let verdict = null, finishing = false;
   const save = () => lsSet(SESS_KEY, JSON.stringify(session));
   const N = () => session.n || 1;
-  const heading = () => (Number.isFinite(session.fwd) ? session.fwd : 0);
-  let dialDeg = 0;
+  // World up during the runs (mean of the runs), else when the direction was set, else flat.
+  const runsUp = () => {
+    const ups = session.runs.map((r) => r.up).filter(okV3);
+    if (!ups.length) return okV3(session.fwdUp) ? session.fwdUp : VD.FLAT_UP;
+    return [0, 1, 2].map((i) => ups.reduce((t, u) => t + u[i], 0) / ups.length);
+  };
+  const vehicle = () => ({ fwd: session.fwd, up: runsUp() });
+  const heading = () => { const d = okV3(session.fwd) ? VD.devToDial(session.fwd, VD.rowsFromUp(runsUp())) : 0; return Number.isFinite(d) ? d : 0; };
+  let dialDeg = 0, dialUp = VD.FLAT_UP, liveUp = null, pointed = null, sense = null, tracker = null, pointMsg = '';
   const attemptSteps = ['seat', 'calib', 'move', 'bad'];
 
   // ---- screens
   function dotsHtml() {
     const done = session.runs.length;
     const K = Math.max(1, done + (step === 'done' || step === 'giveup' ? 0 : 1));
-    const items = [{ label: 'Setup', st: session.n && Number.isFinite(session.fwd) ? 'done' : 'cur' }];
+    const items = [{ label: 'Setup', st: session.n && okV3(session.fwd) ? 'done' : 'cur' }];
     for (let i = 1; i <= K; i++) items.push({ label: `Run ${i}`, st: i <= done ? 'done' : i === done + 1 && attemptSteps.includes(step) ? 'cur' : '' });
     items.push({ label: 'Done', st: step === 'done' ? 'cur' : '' });
     return items.map((d) => `<li class="${d.st}"><i></i><span>${d.label}</span></li>`).join('');
@@ -209,16 +255,28 @@ export function initGuided(api) {
     let h = '', actions = '';
     const busy = step === 'calib' || step === 'move';
     if (step === 'vehicle') {
-      dialDeg = heading();
-      h = `<h2>Which way is the front of the vehicle?</h2><p>With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. Roughly is fine.</p>
-        <div class="g-dial-box">${dialSvg(dialDeg)}</div>`;
-      actions = btn('fwdOk', 'Next');
+      if (pointed) { dialUp = pointed.up0; dialDeg = dialHeading(VD.devToDial(pointed.fDev, VD.rowsFromUp(dialUp)) || 0); }
+      else {
+        dialUp = liveUp || (okV3(session.fwdUp) ? session.fwdUp : VD.FLAT_UP);
+        const d = okV3(session.fwd) ? VD.devToDial(session.fwd, VD.rowsFromUp(dialUp)) : 0;
+        dialDeg = Number.isFinite(d) ? dialHeading(d) : 0;
+      }
+      h = `<h2>Which way is the front of the vehicle?</h2><p id="gDialNote">${pointed ? 'Measured from how you turned the phone. Drag the arrow if it looks wrong, then press Next.' : dialNote(dialUp)}</p>
+        <div class="g-dial-box">${dialSvg(dialDeg, dialUp)}</div>`;
+      actions = btn('fwdOk', 'Next') + link('point', 'Hard to tell? Point the phone instead');
+    } else if (step === 'point') {
+      const st = tracker ? tracker.state : 'cradle';
+      h = st === 'cradle'
+        ? `<div class="g-ill-box">${seatSvg}</div><h2>Phone in its cradle</h2><p>Seat the phone in its cradle on the INS and keep it still.</p>`
+        : `<h2>Now lay it down pointing forward</h2><p>Lift the phone out and lay it <b>flat, screen up</b>, with the <b>top of the phone pointing to the front of the vehicle</b> — on a seat, the floor or the dashboard. Then let go and keep it still.</p>`;
+      h += `<div class="bar g-bar"><div id="gPointBar" class="g-barfill"></div></div><p id="gPointMsg" class="g-hint">${esc(pointMsg || '\u00a0')}</p>`;
+      actions = btn('pointCancel', 'Back to the dial', 'g-sec');
     } else if (step === 'antennas') {
       h = `<div class="g-ill-box">${carSvg(2, 0)}</div><h2>How many GNSS antennas?</h2><p>Count the antennas connected to the INS.</p>`;
       actions = `<div class="g-row">${btn('ant1', '1 antenna')}${btn('ant2', '2 antennas')}</div>` + link('vehicle', `Vehicle front ${miniArrow(heading())} · change`);
     } else if (step === 'seat') {
       h = `<div class="g-ill-box">${seatSvg}</div><h2>Seat the phone in the INS cradle</h2>
-        <p>Square to the INS, screen up, top of the phone pointing to the INS's forward (X) arrow.</p>
+        <p>Square to the INS, top of the phone pointing to the INS's forward (X) arrow.</p>
         ${lastErr ? `<p class="g-err">${esc(lastErr)}</p>` : ''}`;
       actions = btn('start', `Start run ${run}`) + cancelHtml();
     } else if (step === 'calib') {
@@ -259,6 +317,7 @@ export function initGuided(api) {
     if (step === 'vehicle') wireDial();
   }
 
+  let dragging = false;
   function wireDial() {
     const svg = $('gDial'), arrow = $('gDialArrow');
     if (!svg) return;
@@ -272,7 +331,9 @@ export function initGuided(api) {
       const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
       if (Math.hypot(dx, dy) > 8) set(Math.atan2(dx, -dy) * 180 / Math.PI);
     };
-    svg.addEventListener('pointerdown', (e) => { svg.setPointerCapture(e.pointerId); fromPointer(e); });
+    svg.addEventListener('pointerdown', (e) => { dragging = true; svg.setPointerCapture(e.pointerId); fromPointer(e); });
+    const end = () => { dragging = false; };
+    svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
     svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) fromPointer(e); });
     svg.addEventListener('keydown', (e) => {
       const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
@@ -281,11 +342,13 @@ export function initGuided(api) {
   }
 
   function doneHtml() {
-    const sum = verdict.sum, ex = guidedExport(sum, heading());
+    const sum = verdict.sum;
+    let ex;
+    try { ex = guidedExport(sum, vehicle()); } catch (e) { return `<p class="g-err">${esc(e.message)}</p><p>${link('vehicle', 'Set the vehicle direction')}</p>`; }
     let h = '<ul class="g-ants">';
-    ex.pts.forEach((p, i) => { h += `<li><b>Antenna ${i + 1}:</b> ${esc(describePoint(p, Math.max(...ex.acc[i]), heading()))}</li>`; });
+    ex.pts.forEach((p, i) => { h += `<li><b>Antenna ${i + 1}:</b> ${esc(describePoint(p, Math.max(...ex.acc[i]), ex.deg))}</li>`; });
     h += '</ul>';
-    h += `<p class="g-note">Vehicle front ${miniArrow(heading())} ${link('vehicle', 'change')}</p>`;
+    h += `<p class="g-note">Vehicle front ${miniArrow(ex.deg)}${ex.mount === 'side' ? ' · INS on its side' : ''} ${link('vehicle', 'change')}</p>`;
     if (ex.built.separationM != null) h += `<p class="g-sep">Antenna separation: <b>${ex.built.separationM.toFixed(3)} m</b> — check with a tape measure for NAVconfig.</p>`;
     if (verdict.status === 'done' && verdict.basis === 'estimate') h += `<p class="g-note">${verdict.runs === 1 ? 'Accuracy estimated from this run\'s loop closure.' : `Two runs agree within ${AGREE_MM} mm.`}</p>`;
     if (verdict.status !== 'done') h += `<p class="g-err">Accuracy is only about ±${Math.round(verdict.worstMm)} mm.</p>`;
@@ -304,7 +367,65 @@ export function initGuided(api) {
     msg.textContent = curCount > n ? 'Stay still…' : s.moved && s.still ? 'Hold still…' : '\u00a0';
   }
 
-  function go(next) { step = next; confirmCancel = false; if (next !== 'move') { curCount = 0; flashK = 0; } render(); }
+  function go(next) {
+    const was = step;
+    step = next; confirmCancel = false;
+    if (next !== 'move') { curCount = 0; flashK = 0; }
+    if (next === 'vehicle' && was !== 'point' && was !== 'vehicle') pointed = null;
+    if (next === 'vehicle' || next === 'point') startSense(); else stopSense();
+    render();
+  }
+
+  // ---- live gravity (dial picture) and the "point the phone" tracker; stopped before any run starts
+  let senseBuf = [], senseTimer = null;
+  async function startSense() {
+    if (sense) return;
+    const cap = new Capture({ onSample: onSense, onError: () => stopSense() });
+    sense = cap; senseBuf = [];
+    try { await cap.start(); } catch {
+      if (sense === cap) sense = null;
+      if (step === 'point') { pointMsg = 'Couldn\'t read the motion sensors — use the dial instead.'; const m = $('gPointMsg'); if (m) m.textContent = pointMsg; }
+      return;
+    }
+    if (sense !== cap) { cap.stop(); return; }
+    senseTimer = setInterval(senseTick, 300);
+  }
+  function stopSense() {
+    clearInterval(senseTimer); senseTimer = null;
+    if (sense) { try { sense.stop(); } catch { /* ignore */ } sense = null; }
+  }
+  function onSense(s) {
+    senseBuf.push(s);
+    while (senseBuf.length && senseBuf[0].t < s.t - 0.6) senseBuf.shift();
+    if (step === 'point' && tracker) {
+      const before = tracker.state;
+      tracker.add(s);
+      if (tracker.error !== pointMsg) { pointMsg = tracker.error; const m = $('gPointMsg'); if (m) m.textContent = pointMsg || '\u00a0'; }
+      if (tracker.state !== before) {
+        try { navigator.vibrate?.(60); } catch { /* optional */ }
+        if (tracker.state === 'done') { pointed = tracker.result; tracker = null; go('vehicle'); } else render();
+      }
+    }
+  }
+  function senseTick() {
+    if (step === 'point') {
+      const bar = $('gPointBar');
+      if (bar && tracker) bar.style.width = (tracker.state === 'cradle' ? Math.min(1, stillFrac()) * 100 : tracker.moved ? 100 : 0).toFixed(0) + '%';
+      return;
+    }
+    if (step !== 'vehicle' || pointed || dragging || senseBuf.length < 5) return;
+    const n = senseBuf.length, m = [0, 1, 2].map((i) => senseBuf.reduce((t, q) => t + [q.ax, q.ay, q.az][i], 0) / n);
+    const g = Math.hypot(...m);
+    if (g < 5) return;
+    const up = m.map((v) => v / g);
+    liveUp = up;
+    if (Math.acos(Math.min(1, up[0] * dialUp[0] + up[1] * dialUp[1] + up[2] * dialUp[2])) * 180 / Math.PI < 4) return;
+    dialUp = up;
+    const ph = $('gDialPhone'), note = $('gDialNote');
+    if (ph) ph.innerHTML = phoneSvg(dialUp);
+    if (note) note.innerHTML = dialNote(dialUp);
+  }
+  const stillFrac = () => { const w = senseBuf.filter((q) => q.t >= senseBuf[senseBuf.length - 1].t - 1); return w.length > 5 && w[w.length - 1].t - w[0].t > 0.5 ? (w[w.length - 1].t - w[0].t) : 0; };
 
   // ---- flow
   async function startRun() {
@@ -324,7 +445,7 @@ export function initGuided(api) {
     let problem = runProblem(run, N());
     if (problem && !run && lastErr) problem = lastErr;
     if (problem) { badReason = problem; go('bad'); return; }
-    session.runs.push({ id: session.nextId++, time: Date.now(), points: run.values.points, baselines: run.values.baselines, quality: run.quality, gapMm: run.loopGapMm });
+    session.runs.push({ id: session.nextId++, time: Date.now(), points: run.values.points, baselines: run.values.baselines, quality: run.quality, gapMm: run.loopGapMm, up: run.up || null });
     save();
     verdict = guidedVerdict(session.runs);
     if (verdict.status === 'done') enterDone(true);
@@ -334,7 +455,7 @@ export function initGuided(api) {
   }
 
   function doExport() {
-    try { exportMsg = api.saveZip(guidedExport(verdict.sum, heading()).built.files); }
+    try { exportMsg = api.saveZip(guidedExport(verdict.sum, vehicle()).built.files); }
     catch (e) { exportMsg = { ok: false, error: 'Could not build the config files: ' + (e.message || e) }; }
   }
   function enterDone(auto) {
@@ -349,13 +470,17 @@ export function initGuided(api) {
     const act = e.target.closest('[data-g]')?.dataset.g;
     if (!act) return;
     if (act === 'fwdOk') {
-      session.fwd = dialHeading(dialDeg); save();
+      session.fwd = VD.dialToDev(dialDeg, VD.rowsFromUp(dialUp)).map((v) => Math.round(v * 1e5) / 1e5);
+      session.fwdUp = dialUp.map((v) => Math.round(v * 1e5) / 1e5);
+      pointed = null; save();
       if (!session.n) go('antennas');
       else if (session.runs.length) { verdict = guidedVerdict(session.runs); if (verdict.status === 'done') enterDone(true); else go(verdict.status === 'giveup' ? 'giveup' : 'seat'); }
       else go('seat');
     }
     else if (act === 'vehicle') go('vehicle');
-    else if (act === 'ant1' || act === 'ant2') { session = { ...blank(session.fwd), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
+    else if (act === 'point') { tracker = new VD.PointTracker(); pointMsg = ''; pointed = null; go('point'); }
+    else if (act === 'pointCancel') { tracker = null; go('vehicle'); }
+    else if (act === 'ant1' || act === 'ant2') { session = { ...blank(session.fwd, session.fwdUp), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
     else if (act === 'start') await startRun();
     else if (act === 'stop') finish();
     else if (act === 'next' || act === 'retry' || act === 'confirm') go('seat');
@@ -411,16 +536,18 @@ export function initGuided(api) {
     if (active) {
       session = loadSession();
       lastErr = '';
-      if (!Number.isFinite(session.fwd)) step = 'vehicle';
+      if (!okV3(session.fwd)) step = 'vehicle';
       else if (session.n && session.runs.length) {
         verdict = guidedVerdict(session.runs);
         if (verdict.status === 'done') { exportMsg = null; step = 'done'; }
         else if (verdict.status === 'giveup') step = 'giveup';
         else step = 'seat';
       } else step = session.n ? 'seat' : 'antennas';
-      confirmCancel = false; curCount = 0; flashK = 0;
+      confirmCancel = false; curCount = 0; flashK = 0; pointed = null; tracker = null;
+      if (step === 'vehicle') startSense(); else stopSense();
       render();
     } else {
+      stopSense();
       api.restore();
     }
   }
