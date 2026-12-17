@@ -401,6 +401,18 @@ try {
       const tA = simPoint([0, 0, 1], [0, 0, Math.PI / 2], 1);
       const dA = tA.result ? VD.devToDial(tA.result.fDev, VD.rowsFromUp(tA.result.up0)) : NaN;
       add({ name: '21f Point the phone: flat INS, phone turned 90° left before laying it down -> front at -90', expected: '-90 ±2', got: `${tA.state} ${dA.toFixed(1)}`, errText: '', tol: '2°', status: tA.state === 'done' && Math.abs(dA + 90) < 2 ? 'PASS' : 'FAIL' });
+      {
+        const ups = [VD.FLAT_UP, SIDE, [-1, 0, 0], [0, -Math.sin(0.2), Math.cos(0.2)], [0, 0.7071, 0.7071]];
+        let worst = 0, bad = '';
+        for (const u of ups) for (const d of [-150, -90, -33, 0, 45, 120, 180]) {
+          const [x, y] = VD.dialTip(u, d), got = VD.dialPick(u, x, y);
+          const e = Math.abs(((got - d + 540) % 360) - 180);
+          if (!(e <= worst)) { worst = e; bad = `${JSON.stringify(u)} ${d}`; }
+          if (!(x > 0 && x < 300 && y > 0 && y < 300)) { worst = Infinity; bad = `off picture ${JSON.stringify(u)} ${d}`; }
+        }
+        const svgOk = VD.dialScene(SIDE, 30).includes('<polygon') && !VD.dialScene(SIDE, 30).includes('NaN');
+        add({ name: '21h Dial scene: dragging picks the angle under the finger (flat, on its side, tilted); picture has no NaN', expected: '< 0.01°', got: `worst ${worst.toFixed(4)}° ${bad}`, errText: '', tol: '0.01°', status: worst < 0.01 && svgOk ? 'PASS' : 'FAIL' });
+      }
       const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);
       const attB = tB.result ? VD.vehicleAttitude(VD.rowsFromUp(tB.result.up0), VD.devToDial(tB.result.fDev, VD.rowsFromUp(tB.result.up0))).map((q) => VD.squareDeg(q)) : [];
       add({ name: '21g Point the phone: INS on its side, phone tipped flat -> .vat 0/0/90', expected: '[0,0,90]', got: `${tB.state} ${JSON.stringify(attB)}`, errText: '', tol: 'exact', status: tB.state === 'done' && attB.join() === '0,0,90' ? 'PASS' : 'FAIL' });

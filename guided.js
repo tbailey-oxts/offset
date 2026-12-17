@@ -176,36 +176,23 @@ const seatSvg = `<svg class="g-ill" viewBox="0 0 160 150" role="img" aria-label=
 </svg>`;
 // Small arrow for "Vehicle front" lines (no numbers on purpose: it is an estimate).
 const miniArrow = (deg) => `<svg class="g-mini" viewBox="0 0 40 40" aria-hidden="true" style="transform:rotate(${deg}deg)"><path d="M20 4 L34 20 H25 V36 H15 V20 H6 Z" fill="currentColor"/></svg>`;
-// The phone as seen from above, for the dial (flat: the familiar outline; on its side: an edge with the screen marked).
-function phoneSvg(up) {
-  const o = VD.phoneOutline(VD.rowsFromUp(up)), k = 0.62;
-  const P = ([u, v]) => `${(150 + k * u).toFixed(1)},${(150 - k * v).toFixed(1)}`;
-  const side = VD.mountKind(up) !== 'flat';
-  let h = `<polygon points="${o.hull.map(P).join(' ')}" fill="var(--panel)" stroke="var(--text)" stroke-width="3" stroke-linejoin="round"/>`;
-  h += `<polygon points="${o.screen.map(P).join(' ')}" fill="none" stroke="${side ? 'var(--accent)' : 'var(--text)'}" stroke-width="${side ? 5 : 1.5}" stroke-linejoin="round"/>`;
-  if (side) {
-    const n = Math.hypot(o.normal[0], o.normal[1]) || 1, c = o.screen.reduce((t, q) => [t[0] + q[0] / 4, t[1] + q[1] / 4], [0, 0]);
-    const [lx, ly] = P([c[0] + 75 * o.normal[0] / n, c[1] + 75 * o.normal[1] / n]).split(',');
-    h += `<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="15" font-weight="700" fill="var(--accent)">screen</text>`;
-  }
-  const [nx, ny] = P(o.notch).split(',');
-  h += `<circle cx="${nx}" cy="${ny}" r="4" fill="var(--text)"/>`;
-  return h;
-}
 const dialNote = (up) => (VD.mountKind(up) === 'flat'
-  ? 'With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. Roughly is fine.'
-  : 'The INS is on its side, so this is a <b>view from above</b> — the red edge is the phone\'s screen. Hold the phone in its cradle and drag the arrow to point at the <b>front of the vehicle</b>.');
+  ? 'With the phone in its cradle on the INS, drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>. Roughly is fine.'
+  : 'The INS is on its side. The picture is drawn as you see it through the phone\'s screen. Hold the phone in its cradle and drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>.');
 
-// The dial: the phone in the middle (top = notch), an arrow to the rim the user drags round.
-const dialSvg = (deg, up) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0">
-  <circle cx="150" cy="150" r="124" fill="var(--canvas)" stroke="var(--grid)" stroke-width="3"/>
-  ${[0, 90, 180, 270].map((a) => `<line x1="150" y1="30" x2="150" y2="42" stroke="var(--muted)" stroke-width="3" transform="rotate(${a} 150 150)"/>`).join('')}
-  <g id="gDialPhone">${phoneSvg(up)}</g>
-  <g id="gDialArrow" transform="rotate(${deg} 150 150)">
-    <line x1="150" y1="150" x2="150" y2="58" stroke="var(--accent)" stroke-width="7" stroke-linecap="round"/>
-    <path d="M150 22 L170 52 H130 Z" fill="var(--accent)"/>
-    <circle cx="150" cy="150" r="9" fill="var(--accent)"/>
-  </g>
+// The dial: the INS with the phone on it, a faint car and the red front arrow, all turning with your finger.
+const dialSvg = (deg, up) => `<svg id="gDial" class="g-dial" viewBox="0 0 300 300" role="slider" aria-label="Direction of the front of the vehicle" tabindex="0"><g id="gScene">${VD.dialScene(up, deg)}</g></svg>`;
+// Helper picture for "point the phone": faint car from above, two axles with wheels, the phone square to them.
+const axleSvg = `<svg class="g-ill" viewBox="0 0 160 170" role="img" aria-label="Car from above with two axles; the phone lies on its centre line, top towards the front, square to the axles">
+  <rect x="42" y="22" width="76" height="140" rx="26" fill="none" stroke="var(--muted)" stroke-opacity=".45" stroke-width="2.5"/>
+  ${[52, 132].map((y) => `<line x1="30" y1="${y}" x2="130" y2="${y}" stroke="var(--text)" stroke-opacity=".6" stroke-width="3"/>
+    <rect x="22" y="${y - 14}" width="12" height="28" rx="3" fill="var(--text)" fill-opacity=".7"/><rect x="126" y="${y - 14}" width="12" height="28" rx="3" fill="var(--text)" fill-opacity=".7"/>`).join('')}
+  <line x1="80" y1="30" x2="80" y2="156" stroke="var(--muted)" stroke-opacity=".5" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <path d="M80 132 h8 v-8" fill="none" stroke="var(--muted)" stroke-width="1.5"/>
+  <rect x="67" y="70" width="26" height="48" rx="5" fill="#27313d" stroke="var(--text)" stroke-width="2"/>
+  <circle cx="80" cy="75" r="2" fill="#fff"/>
+  <path d="M80 68 V18 M80 6 L71 20 H89 Z" stroke="var(--accent)" stroke-width="4" fill="var(--accent)" stroke-linejoin="round"/>
+  <text x="96" y="16" font-size="12" font-weight="700" fill="var(--accent)">FRONT</text>
 </svg>`;
 const tickSvg = '<svg class="g-ill g-small" viewBox="0 0 100 100" role="img" aria-label="Success"><circle cx="50" cy="50" r="44" fill="var(--ok)"/><path d="M28 52 L44 68 L74 34" stroke="#fff" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const crossSvg = '<svg class="g-ill g-small" viewBox="0 0 100 100" role="img" aria-label="Problem"><circle cx="50" cy="50" r="44" fill="var(--bad)"/><path d="M33 33 L67 67 M67 33 L33 67" stroke="#fff" stroke-width="9" fill="none" stroke-linecap="round"/></svg>';
@@ -243,10 +230,13 @@ export function initGuided(api) {
   const btn = (act, label, cls = 'g-primary') => `<button type="button" class="${cls}" data-g="${act}">${label}</button>`;
   const link = (act, label) => `<button type="button" class="g-link" data-g="${act}">${label}</button>`;
 
-  function cancelHtml() {
-    if (!confirmCancel) return link('cancel', 'Cancel');
-    return `<div class="g-confirm"><p>Discard your ${session.runs.length} saved run${session.runs.length === 1 ? '' : 's'} and start again?</p>
-      <div class="g-row">${btn('cancelYes', 'Yes, start again', 'g-sec danger')}${btn('cancelNo', 'Keep going', 'g-sec')}</div></div>`;
+  // Always at the bottom: a way back to the first screen (asks first when runs would be lost).
+  function footHtml(busy) {
+    if (confirmCancel) {
+      return `<div class="g-confirm"><p>Discard your ${session.runs.length} saved run${session.runs.length === 1 ? '' : 's'} and start again?</p>
+        <div class="g-row">${btn('cancelYes', 'Yes, start again', 'g-sec danger')}${btn('cancelNo', 'Keep going', 'g-sec')}</div></div>`;
+    }
+    return link('cancel', 'Start again') + (busy ? '' : link('advanced', 'Switch to Advanced'));
   }
 
   function render() {
@@ -263,12 +253,18 @@ export function initGuided(api) {
       }
       h = `<h2>Which way is the front of the vehicle?</h2><p id="gDialNote">${pointed ? 'Measured from how you turned the phone. Drag the arrow if it looks wrong, then press Next.' : dialNote(dialUp)}</p>
         <div class="g-dial-box">${dialSvg(dialDeg, dialUp)}</div>`;
-      actions = btn('fwdOk', 'Next') + link('point', 'Hard to tell? Point the phone instead');
+      actions = `<div class="g-row">${btn('fwdOk', 'Next')}${btn('point', 'Point the phone instead', 'g-sec')}</div>`;
+    } else if (step === 'pointIntro') {
+      h = `<div class="g-ill-box">${axleSvg}</div><h2>Point the phone along the vehicle</h2>
+        <ol class="g-steps"><li>Seat the phone in its cradle on the INS.</li><li>Press <b>Start</b> and keep it still until it buzzes.</li>
+        <li>Lift it out and lay it <b>flat, screen up</b>, top towards the <b>front</b>, square to the axles — on a seat, the floor or the dashboard.</li>
+        <li>Let go. It works out the direction by itself.</li></ol>`;
+      actions = btn('pointGo', 'Start') + link('pointCancel', 'Back to the dial');
     } else if (step === 'point') {
       const st = tracker ? tracker.state : 'cradle';
       h = st === 'cradle'
-        ? `<div class="g-ill-box">${seatSvg}</div><h2>Phone in its cradle</h2><p>Seat the phone in its cradle on the INS and keep it still.</p>`
-        : `<h2>Now lay it down pointing forward</h2><p>Lift the phone out and lay it <b>flat, screen up</b>, with the <b>top of the phone pointing to the front of the vehicle</b> — on a seat, the floor or the dashboard. Then let go and keep it still.</p>`;
+        ? `<div class="g-ill-box">${seatSvg}</div><h2>Hold still in the cradle…</h2><p>Reading the cradle position. Keep the phone still until it buzzes.</p>`
+        : `<div class="g-ill-box">${axleSvg}</div><h2>Now lay it flat, pointing forward</h2><p>Lift the phone out and lay it <b>flat, screen up</b>, top towards the <b>front of the vehicle</b>, square to the axles. Then let go.</p>`;
       h += `<div class="bar g-bar"><div id="gPointBar" class="g-barfill"></div></div><p id="gPointMsg" class="g-hint">${esc(pointMsg || '\u00a0')}</p>`;
       actions = btn('pointCancel', 'Back to the dial', 'g-sec');
     } else if (step === 'antennas') {
@@ -278,11 +274,11 @@ export function initGuided(api) {
       h = `<div class="g-ill-box">${seatSvg}</div><h2>Seat the phone in the INS cradle</h2>
         <p>Square to the INS, top of the phone pointing to the INS's forward (X) arrow.</p>
         ${lastErr ? `<p class="g-err">${esc(lastErr)}</p>` : ''}`;
-      actions = btn('start', `Start run ${run}`) + cancelHtml();
+      actions = btn('start', `Start run ${run}`);
     } else if (step === 'calib') {
       h = `<div class="g-ill-box">${seatSvg}</div><h2 id="gCalMsg">Hold still…</h2><p>Keep the phone perfectly still in the cradle.</p>
         <div class="bar g-bar"><div id="gCalBar" class="g-barfill"></div></div>`;
-      actions = cancelHtml();
+      actions = '';
     } else if (step === 'move') {
       const c = curCount;
       let head, sub = 'Move smoothly. Don\'t pause anywhere else.';
@@ -293,7 +289,7 @@ export function initGuided(api) {
       h = `<div class="g-chip${flashK ? ' on' : ''}" id="gChip">${flashK ? `✓ ${flashK > n ? 'Back at the cradle' : `Antenna ${flashK} recorded`}` : '&nbsp;'}</div>
         <div class="g-ill-box">${carSvg(n, target, Math.min(c, n))}</div><h2>${head}</h2><p>${sub}</p>
         <div class="bar g-bar"><div id="gMoveBar" class="g-barfill"></div></div><p id="gMoveMsg" class="g-hint">&nbsp;</p>`;
-      actions = btn('stop', 'Stop', 'g-sec') + cancelHtml();
+      actions = btn('stop', 'Stop', 'g-sec');
     } else if (step === 'good') {
       h = `<div class="g-ill-box">${tickSvg}</div><h2>Run ${session.runs.length} ✓</h2><p>${session.runs.length === 1 ? 'This run alone can\'t confirm the accuracy — one more run to check it.' : 'The runs don\'t agree closely enough yet — one more run to settle it.'}</p>`;
       actions = btn('next', 'Next run');
@@ -302,7 +298,7 @@ export function initGuided(api) {
       actions = btn('next', 'Next run');
     } else if (step === 'bad') {
       h = `<div class="g-ill-box">${crossSvg}</div><h2>That run didn't work — let's redo it</h2><p>${esc(badReason)}</p>`;
-      actions = btn('retry', 'Try again') + cancelHtml();
+      actions = btn('retry', 'Try again');
     } else if (step === 'giveup') {
       h = `<div class="g-ill-box">${warnSvg}</div><h2>Not as tight as we'd like</h2>
         <p>After ${session.runs.length} runs the accuracy is about <b>±${Math.round(verdict.worstMm)} mm</b>, worse than the ${verdict.limitMm} mm target. You can save it as it is, or start again.</p>`;
@@ -312,24 +308,28 @@ export function initGuided(api) {
       actions = btn('again', 'Measure another vehicle') + `<div class="g-row">${btn('save', 'Save again', 'g-sec')}${btn('confirm', 'Confirm with another run', 'g-sec')}</div>`;
     }
     body.innerHTML = `<div class="g-main">${h}</div><div class="g-actions">${actions}</div>`;
-    foot.innerHTML = busy ? '' : link('advanced', 'Switch to Advanced');
+    foot.innerHTML = footHtml(busy);
     if (step === 'move') updateMove(lastState);
     if (step === 'vehicle') wireDial();
   }
 
   let dragging = false;
+  function redrawDial() { const g = $('gScene'); if (g) g.innerHTML = VD.dialScene(dialUp, dialDeg); }
   function wireDial() {
-    const svg = $('gDial'), arrow = $('gDialArrow');
+    const svg = $('gDial');
     if (!svg) return;
     const set = (deg) => {
       const h = dialHeading(deg);
-      if (h % 90 === 0 && h !== dialDeg) { try { navigator.vibrate?.(15); } catch { /* optional */ } }
-      dialDeg = h; arrow.setAttribute('transform', `rotate(${h} 150 150)`);
+      if (h === dialDeg) return;
+      if (h % 90 === 0) { try { navigator.vibrate?.(15); } catch { /* optional */ } }
+      dialDeg = h; redrawDial();
     };
     const fromPointer = (e) => {
-      const r = svg.getBoundingClientRect();
-      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
-      if (Math.hypot(dx, dy) > 8) set(Math.atan2(dx, -dy) * 180 / Math.PI);
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return;
+      const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      const d = VD.dialPick(dialUp, q.x, q.y);
+      if (Number.isFinite(d)) set(d);
     };
     svg.addEventListener('pointerdown', (e) => { dragging = true; svg.setPointerCapture(e.pointerId); fromPointer(e); });
     const end = () => { dragging = false; };
@@ -337,7 +337,7 @@ export function initGuided(api) {
     svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) fromPointer(e); });
     svg.addEventListener('keydown', (e) => {
       const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
-      if (d) { e.preventDefault(); const w = (((dialDeg + d * (e.shiftKey ? 15 : 1)) + 180) % 360 + 360) % 360 - 180; dialDeg = w === -180 ? 180 : w; arrow.setAttribute('transform', `rotate(${dialDeg} 150 150)`); }
+      if (d) { e.preventDefault(); const w = (((dialDeg + d * (e.shiftKey ? 15 : 1)) + 180) % 360 + 360) % 360 - 180; dialDeg = w === -180 ? 180 : w; redrawDial(); }
     });
   }
 
@@ -371,8 +371,8 @@ export function initGuided(api) {
     const was = step;
     step = next; confirmCancel = false;
     if (next !== 'move') { curCount = 0; flashK = 0; }
-    if (next === 'vehicle' && was !== 'point' && was !== 'vehicle') pointed = null;
-    if (next === 'vehicle' || next === 'point') startSense(); else stopSense();
+    if (next === 'vehicle' && !['point', 'pointIntro', 'vehicle'].includes(was)) pointed = null;
+    if (['vehicle', 'point', 'pointIntro'].includes(next)) startSense(); else stopSense();
     render();
   }
 
@@ -421,8 +421,8 @@ export function initGuided(api) {
     liveUp = up;
     if (Math.acos(Math.min(1, up[0] * dialUp[0] + up[1] * dialUp[1] + up[2] * dialUp[2])) * 180 / Math.PI < 4) return;
     dialUp = up;
-    const ph = $('gDialPhone'), note = $('gDialNote');
-    if (ph) ph.innerHTML = phoneSvg(dialUp);
+    redrawDial();
+    const note = $('gDialNote');
     if (note) note.innerHTML = dialNote(dialUp);
   }
   const stillFrac = () => { const w = senseBuf.filter((q) => q.t >= senseBuf[senseBuf.length - 1].t - 1); return w.length > 5 && w[w.length - 1].t - w[0].t > 0.5 ? (w[w.length - 1].t - w[0].t) : 0; };
@@ -464,7 +464,7 @@ export function initGuided(api) {
     go('done');
   }
 
-  function resetAll() { session = blank(); save(); lastErr = ''; go('vehicle'); }
+  function resetAll() { session = blank(); save(); lastErr = ''; tracker = null; pointed = null; pointMsg = ''; verdict = null; go('vehicle'); }
 
   root.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-g]')?.dataset.g;
@@ -478,7 +478,8 @@ export function initGuided(api) {
       else go('seat');
     }
     else if (act === 'vehicle') go('vehicle');
-    else if (act === 'point') { tracker = new VD.PointTracker(); pointMsg = ''; pointed = null; go('point'); }
+    else if (act === 'point') { tracker = null; pointMsg = ''; go('pointIntro'); }
+    else if (act === 'pointGo') { tracker = new VD.PointTracker(); pointMsg = ''; pointed = null; go('point'); }
     else if (act === 'pointCancel') { tracker = null; go('vehicle'); }
     else if (act === 'ant1' || act === 'ant2') { session = { ...blank(session.fwd, session.fwdUp), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
     else if (act === 'start') await startRun();
@@ -526,6 +527,13 @@ export function initGuided(api) {
   };
 
   // ---- UI mode (chooser / guided / advanced)
+  // The update banner (update.js, Android app) lives in the Advanced page; show it on whichever screen is up.
+  const upBox = $('update'), upHome = upBox?.parentNode, upNext = upBox?.nextSibling;
+  function placeUpdate() {
+    if (!upBox) return;
+    const host = !root.hidden ? root.querySelector('.g-wrap') : !chooser.hidden ? chooser.querySelector('.g-wrap') : null;
+    if (host) host.prepend(upBox); else upHome.insertBefore(upBox, upNext);
+  }
   function setMode(mode, save = true) {
     if (save) lsSet(UI_KEY, mode);
     chooser.hidden = true;
@@ -550,6 +558,7 @@ export function initGuided(api) {
       stopSense();
       api.restore();
     }
+    placeUpdate();
   }
   $('toGuided').addEventListener('click', () => { if (!api.isBusy()) setMode('guided'); });
   chooser.addEventListener('click', (e) => {
@@ -559,6 +568,6 @@ export function initGuided(api) {
 
   const saved = lsGet(UI_KEY);
   if (saved === 'guided' || saved === 'advanced') setMode(saved, false);
-  else { chooser.hidden = false; document.body.classList.add('g-open'); $('toGuided').hidden = false; }
+  else { chooser.hidden = false; document.body.classList.add('g-open'); $('toGuided').hidden = false; placeUpdate(); }
   return hooks;
 }

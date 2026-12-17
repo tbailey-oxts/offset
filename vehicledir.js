@@ -61,22 +61,117 @@ export function vehicleAttitude(rows, deg) {
   return [Math.atan2(fI[1], fI[0]) * D, Math.asin(Math.max(-1, Math.min(1, -fI[2]))) * D, Math.atan2(rI[2], dI[2]) * D];
 }
 
-// Phone outline seen from above (level x, y; mm) for the dial. Thickness exaggerated so an edge-on phone shows.
-const PH = { w: 72, h: 150, t: 26 };
-export function phoneOutline(rows) {
-  const proj = (c) => [dot(c, rows[0]), dot(c, rows[1])];
-  const corners = [];
-  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) corners.push([x * PH.w / 2, y * PH.h / 2, z * PH.t / 2]);
-  const screen = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => proj([x * PH.w / 2, y * PH.h / 2, PH.t / 2]));
-  return { hull: hull(corners.map(proj)), screen, notch: proj([0, PH.h / 2 - 10, PH.t / 2]), normal: proj([0, 0, 1]) };
+// ---- The dial scene: a window through the phone's screen onto the vehicle, drawn as SVG (no 3D library, works offline).
+// Camera looks through the screen and a little down and from behind the phone's bottom, so a flat INS gives a near
+// top-down view and an INS on its side an angled one with the ground still visible. Units: ~1 = 100 mm for the INS
+// and phone (to scale), the car is shown much smaller than life so it fits.
+const K = 21; // svg px per unit
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mulS = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+export function dialView(up) {
+  const rows = rowsFromUp(up);
+  const L = (v) => [dot(v, rows[0]), dot(v, rows[1]), dot(v, rows[2])];
+  const zL = L([0, 0, 1]), yL = L([0, 1, 0]);
+  const yh = Math.hypot(yL[0], yL[1]) > 0.2 ? unit([yL[0], yL[1], 0]) : [0, 1, 0];
+  let c = unit(add(add(zL, [0, 0, 0.9]), mulS(yh, -1.1)));
+  if (c[2] < 0.3) c = unit([-1.1 * yh[0], -1.1 * yh[1], 1.9]);
+  let U = add(yL, mulS(c, -dot(yL, c)));
+  U = norm(U) > 0.2 ? unit(U) : yh;
+  const R = unit(cross(U, c));
+  U = cross(c, R);
+  return { rows, L, c, R, U };
 }
-function hull(pts) { // monotone chain
-  const p = pts.map((q) => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lo = [], up = [];
-  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-  for (const q of [...p].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
-  return lo.slice(0, -1).concat(up.slice(0, -1));
+// Device-fixed boxes (device axes, units): the INS (234 x 120 x 80 mm, connectors at the back = -y) and the phone
+// in its bumpers: long edge along the INS's left side, bottom along the connector end, lying on the top.
+const INS_BOX = [[-0.6, 0.6], [-1.17, 1.17], [-0.8, 0]];
+const PHONE_BOX = [[-0.6, 0.12], [-1.17, 0.33], [0, 0.1]];
+function boxFaces(b) {
+  const P = (i, j, k) => [b[0][i], b[1][j], b[2][k]];
+  return [
+    { n: [0, 0, 1], q: [P(0, 0, 1), P(1, 0, 1), P(1, 1, 1), P(0, 1, 1)], top: true },
+    { n: [0, 0, -1], q: [P(0, 0, 0), P(0, 1, 0), P(1, 1, 0), P(1, 0, 0)] },
+    { n: [1, 0, 0], q: [P(1, 0, 0), P(1, 1, 0), P(1, 1, 1), P(1, 0, 1)] },
+    { n: [-1, 0, 0], q: [P(0, 0, 0), P(0, 0, 1), P(0, 1, 1), P(0, 1, 0)] },
+    { n: [0, 1, 0], q: [P(0, 1, 0), P(0, 1, 1), P(1, 1, 1), P(1, 1, 0)] },
+    { n: [0, -1, 0], q: [P(0, 0, 0), P(1, 0, 0), P(1, 0, 1), P(0, 0, 1)] },
+  ];
+}
+function sceneLevels(view) {
+  let lo = Infinity, hi = -Infinity;
+  for (const b of [INS_BOX, PHONE_BOX]) for (const i of [0, 1]) for (const j of [0, 1]) for (const k of [0, 1]) {
+    const z = view.L([b[0][i], b[1][j], b[2][k]])[2]; lo = Math.min(lo, z); hi = Math.max(hi, z);
+  }
+  return { zA: hi + 0.15, zG: lo - 0.9 };
+}
+// SVG content (viewBox 0 0 300 300) for world up `up` (phone axes) and the dial angle `deg`.
+export function dialScene(up, deg) {
+  const v = dialView(up), { zA, zG } = sceneLevels(v);
+  const P = (p) => [150 + K * dot(p, v.R), 150 - K * dot(p, v.U)];
+  const pts = (arr) => arr.map((p) => P(p).map((x) => x.toFixed(1)).join(',')).join(' ');
+  const r = deg * Math.PI / 180, f = [Math.sin(r), Math.cos(r), 0], rt = [Math.cos(r), -Math.sin(r), 0];
+  const C = (a, b, z) => add(add(mulS(f, a), mulS(rt, b)), [0, 0, z]); // car frame -> level
+  let h = '';
+  // dial ring + square ticks on the arrow plane
+  const ring = []; for (let i = 0; i < 72; i++) { const a = i * 5 * Math.PI / 180; ring.push([5.6 * Math.sin(a), 5.6 * Math.cos(a), zA]); }
+  h += `<polygon points="${pts(ring)}" fill="var(--canvas)" fill-opacity=".55" stroke="var(--grid)" stroke-width="2.5"/>`;
+  for (const a of [0, 90, 180, 270]) { const s = Math.sin(a * Math.PI / 180), c = Math.cos(a * Math.PI / 180);
+    const [p1, p2] = [P([5.25 * s, 5.25 * c, zA]), P([5.95 * s, 5.95 * c, zA])];
+    h += `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="var(--muted)" stroke-width="2.5"/>`; }
+  // car: faint body and cabin edges, wheels on two axles, headlights, windscreen
+  const edges = (fa, fb, ra, rb, za, zb) => {
+    const c8 = []; for (const a of [fa, fb]) for (const b of [ra, rb]) for (const z of [za, zb]) c8.push(C(a, b, z));
+    const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+    return E.map(([i, j]) => { const a = P(c8[i]), b = P(c8[j]); return `M${a[0].toFixed(1)} ${a[1].toFixed(1)}L${b[0].toFixed(1)} ${b[1].toFixed(1)}`; }).join('');
+  };
+  const items = [];
+  const depth = (p) => dot(p, v.c);
+  for (const a of [-2.9, 2.9]) {
+    const cL = C(a, -2.0, zG + 0.8), cR = C(a, 2.0, zG + 0.8);
+    items.push({ d: depth(add(cL, cR).map((x) => x / 2)) - 0.01, s: `<path d="M${P(cL).join(' ')}L${P(cR).join(' ')}" stroke="var(--text)" stroke-opacity=".55" stroke-width="3"/>` });
+    for (const b of [-2.0, 2.0]) {
+      // tyre: a short solid box (visible from any angle), front faces only
+      const wc = C(a, b, zG + 0.8), ax = [f, rt, [0, 0, 1]], hs = [0.8, 0.35, 0.8];
+      let w = '';
+      for (let k = 0; k < 3; k++) for (const sg of [-1, 1]) {
+        const n = mulS(ax[k], sg);
+        if (dot(n, v.c) <= 1e-6) continue;
+        const o = [(k + 1) % 3, (k + 2) % 3], ctr = add(wc, mulS(n, hs[k]));
+        const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p1, p2]) => add(ctr, add(mulS(ax[o[0]], p1 * hs[o[0]]), mulS(ax[o[1]], p2 * hs[o[1]]))));
+        w += `<polygon points="${pts(q)}" fill="#3a3f47" fill-opacity=".8" stroke="#3a3f47" stroke-width="1"/>`;
+      }
+      items.push({ d: depth(wc), s: w });
+    }
+  }
+  for (const b of [-1.3, 1.3]) items.push({ d: depth(C(4.4, b, zG + 1.4)), s: (() => { const q = P(C(4.4, b, zG + 1.4)); return `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="4" fill="#f2b632"/>`; })() });
+  items.sort((x, y) => x.d - y.d);
+  h += `<path d="${edges(-4.4, 4.4, -2.0, 2.0, zG + 0.5, zG + 2.0)}${edges(-2.6, 1.4, -1.7, 1.7, zG + 2.0, zG + 3.2)}" stroke="var(--muted)" stroke-opacity=".7" stroke-width="1.5" fill="none"/>`;
+  h += `<polygon points="${pts([C(1.4, -1.7, zG + 2.0), C(1.4, 1.7, zG + 2.0), C(1.4, 1.7, zG + 3.2), C(1.4, -1.7, zG + 3.2)])}" fill="#6aa7d8" fill-opacity=".35" stroke="#6aa7d8" stroke-width="1.5"/>`;
+  h += items.map((x) => x.s).join('');
+  // INS and phone (solid, back faces culled)
+  const solid = (box, fill, topFill) => boxFaces(box).filter((F) => dot(v.L(F.n), v.c) > 1e-6)
+    .map((F) => `<polygon points="${pts(F.q.map(v.L))}" fill="${F.top && topFill ? topFill : fill}" stroke="var(--text)" stroke-width="1.5" stroke-linejoin="round"/>`).join('');
+  h += solid(INS_BOX, '#b9bcc4', '#d3d6dc') + solid(PHONE_BOX, 'var(--panel)', '#27313d');
+  const notch = P(v.L([-0.24, 0.24, 0.1])); // top of the phone
+  h += `<circle cx="${notch[0].toFixed(1)}" cy="${notch[1].toFixed(1)}" r="3.5" fill="#fff"/>`;
+  // the front arrow, always on top
+  const A = [[1.7, -0.18], [4.3, -0.18], [4.3, -0.62], [5.4, 0], [4.3, 0.62], [4.3, 0.18], [1.7, 0.18]].map(([a, b]) => C(a, b, zA));
+  h += `<polygon points="${pts(A)}" fill="var(--accent)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>`;
+  return h;
+}
+// Where the arrow's tip is drawn for a dial angle (viewBox units) - the inverse of dialPick; for tests.
+export function dialTip(up, deg) {
+  const v = dialView(up), { zA } = sceneLevels(v), r = deg * Math.PI / 180, p = [5.4 * Math.sin(r), 5.4 * Math.cos(r), zA];
+  return [150 + K * dot(p, v.R), 150 - K * dot(p, v.U)];
+}
+// Dial angle under a point of the dial picture (viewBox units), on the arrow plane; NaN if near the centre.
+export function dialPick(up, sx, sy) {
+  const v = dialView(up), { zA } = sceneLevels(v);
+  const u = (sx - 150) / K, w = -(sy - 150) / K;
+  const p0 = add(mulS(v.R, u), mulS(v.U, w)), d = mulS(v.c, -1);
+  if (Math.abs(d[2]) < 0.2) return NaN;
+  const p = add(p0, mulS(d, (zA - p0[2]) / d[2]));
+  if (Math.hypot(p[0], p[1]) < 0.6) return NaN;
+  return Math.atan2(p[0], p[1]) * 180 / Math.PI;
 }
 
 // "Point the phone" backup: still in the cradle, then lifted out and laid flat with its top towards the front of

@@ -279,6 +279,12 @@ body.g-open { overflow: hidden; }
 .g-dial-box { display: flex; justify-content: center; margin-top: 8px; }
 .g-dial { width: 100%; max-width: 320px; max-height: 46vh; touch-action: none; cursor: grab; user-select: none; }
 .g-dial:focus:not(:focus-visible) { outline: none; }
+.g-steps { text-align: left; margin: 4px 0 8px; padding-left: 1.4em; font-size: 1.02rem; color: var(--muted); }
+.g-steps li { margin-bottom: 6px; }
+.g-steps b { color: var(--text); }
+.g-foot { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 16px; }
+.g-foot .g-confirm { flex: 1 1 100%; }
+.g-wrap > .update { margin: 4px 0 8px; }
 .g-mini { width: 1.1em; height: 1.1em; vertical-align: -0.2em; color: var(--accent); }
 .g-note .g-link { padding: 4px; min-height: 0; font-size: inherit; }
 .g-confirm { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; text-align: center; }
