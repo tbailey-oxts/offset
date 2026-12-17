@@ -9,16 +9,19 @@ export function fmt6(v) {
   return /^-0\.0+$/.test(s) ? s.slice(1) : s;
 }
 const file = (vals) => vals.map(fmt6).join('\r\n') + '\r\n';
+const wrap180 = (d) => { const w = ((d + 180) % 360 + 360) % 360 - 180; return w === -180 ? 180 : w; };
 const toIns = (p) => [p[1] / 1000, p[0] / 1000, -p[2] / 1000];
 
-export function buildOxtsFiles({ primary, primaryAccMm, secondary = null, rearAxle = null, frontAxle = null } = {}) {
+// vehicleHeadingDeg: where the vehicle's front points in INS axes (0 = INS X, 90 = INS right, -90 = INS left, 180 = behind);
+// NAVconfig stores it as the .vat heading (a real export with the INS turned left has -90 there).
+export function buildOxtsFiles({ primary, primaryAccMm, secondary = null, rearAxle = null, frontAxle = null, vehicleHeadingDeg = 0 } = {}) {
   if (!fin(primary)) throw new Error('Primary antenna position is missing');
   const acc = fin(primaryAccMm) ? primaryAccMm : [150, 150, 150];
   const P = toIns(primary);
   const files = {
     'mobile.gap': file(P),
     'mobile.gpa': file([Math.abs(acc[1]) / 1000, Math.abs(acc[0]) / 1000, Math.abs(acc[2]) / 1000]),
-    'mobile.vat': file([0, 0, 0]),
+    'mobile.vat': file([wrap180(Number.isFinite(vehicleHeadingDeg) ? vehicleHeadingDeg : 0), 0, 0]),
     'mobile.vaa': file([5, 5, 5]),
   };
   let separationM = null, heightDiffM = null, pitchDeg = null, pitchWarn = false;

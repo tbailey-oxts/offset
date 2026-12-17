@@ -340,6 +340,22 @@ try {
       const tilted = { ...bigGap, loopGapMm: 80, warnings: ['Loop closure: the phone was put back tilted 3.0° from how it started — return it to exactly the same position.'] };
       add({ name: '20u Guided: tilted return still redone for 2 antennas', expected: 'reason', got: String(GD.runProblem(tilted, 2)), errText: '', tol: 'exact', status: GD.runProblem(tilted, 2) ? 'PASS' : 'FAIL' });
     }
+    {
+      // Folder-2 NAVconfig export: INS turned so the vehicle's front is INS left (.vat -90); .gap 0.19 / -1.25 / -0.85 reads
+      // 1.25 ahead, 0.19 right, 0.85 up in NAVconfig's vehicle view.
+      const p = [-1250, 190, 850];
+      const t = GD.describePoint(p, 80, GD.VEHICLE_FWD.left);
+      add({ name: '20v Guided: vehicle front = left edge -> wording in vehicle axes', expected: '1.25 m ahead · 0.19 m right · 0.85 m up (±80 mm)', got: t, errText: '', tol: 'exact', status: t === '1.25 m ahead · 0.19 m right · 0.85 m up (±80 mm)' ? 'PASS' : 'FAIL' });
+      const sum = { points: [p.map((v) => ({ mean: v, suggested: 80 }))] };
+      const f = GD.guidedExport(sum, GD.VEHICLE_FWD.left).built.files;
+      const okF = f['mobile.vat'] === '-90.000000\r\n0.000000\r\n0.000000\r\n' && f['mobile.gap'] === '0.190000\r\n-1.250000\r\n-0.850000\r\n';
+      add({ name: '20w Guided: vehicle front = left edge -> .vat -90, .gap unchanged (matches real export)', expected: 'vat -90 / gap 0.19,-1.25,-0.85', got: JSON.stringify([f['mobile.vat'], f['mobile.gap']]), errText: '', tol: 'exact', status: okF ? 'PASS' : 'FAIL' });
+      const vats = ['top', 'right', 'bottom', 'left'].map((e) => GD.guidedExport(sum, GD.VEHICLE_FWD[e]).built.files['mobile.vat'].split('\r\n')[0]);
+      const t2 = ['top', 'right', 'bottom', 'left'].map((e) => GD.describePoint([0, 1000, 0], NaN, GD.VEHICLE_FWD[e]));
+      const okV = vats.join() === '0.000000,90.000000,180.000000,-90.000000'
+        && t2.join(' | ') === '1.00 m ahead · 0.00 m right · 0.00 m up | 0.00 m ahead · 1.00 m left · 0.00 m up | 1.00 m behind · 0.00 m right · 0.00 m up | 0.00 m ahead · 1.00 m right · 0.00 m up';
+      add({ name: '20x Guided: four directions -> .vat 0/90/180/-90; a point 1 m along the phone top reads ahead/left/behind/right', expected: '0,90,180,-90', got: vats.join() + ' | ' + t2.join(' | '), errText: '', tol: 'exact', status: okV ? 'PASS' : 'FAIL' });
+    }
     vr('20q Guided: estimates match the 8 scored loops (all covered)', [], 'more', () => [[66, 50], [77, 64], [77, 52], [86, 76], [149, 94], [623, 160], [702, 275], [782, 157]].every(([gap, err]) => GD.runEstimateMm(gap) >= err));
     {
       const t = GD.describePoint([-540, 1150, 980], 62);

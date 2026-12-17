@@ -76,19 +76,33 @@ export function runProblem(run, N) {
   return null;
 }
 
+// Which phone edge points to the front of the vehicle, with the phone seated in its cradle (top of the phone along
+// the INS X arrow, screen up) -> the vehicle's heading in INS axes (the .vat heading): 0 = INS X, 90 = INS right.
+export const VEHICLE_FWD = { top: 0, right: 90, bottom: 180, left: -90 };
+const FWD_WORDS = { top: 'top', right: 'right-hand side', bottom: 'bottom', left: 'left-hand side' };
+
+// Offset point (INS axes: x right, y forward, z up) -> the vehicle's own axes, given the vehicle heading in INS axes.
+export function toVehicle(p, headingDeg = 0) {
+  const r = headingDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  const X = p[1], Y = p[0]; // INS forward, INS right
+  const round = (v) => Math.round(v * 1e6) / 1e6;
+  return [round(-X * s + Y * c), round(X * c + Y * s), p[2]];
+}
+
 const m2 = (mm) => (Math.abs(mm) / 1000).toFixed(2);
-// One antenna in plain INS-relative words. p: [x right, y forward, z up] mm; accMm: worst-axis accuracy.
-export function describePoint(p, accMm) {
-  const [x, y, z] = p;
+// One antenna in plain words, relative to the INS along the vehicle's axes. p: [x right, y forward, z up] mm in INS axes;
+// accMm: worst-axis accuracy; headingDeg: the vehicle's heading in INS axes (VEHICLE_FWD).
+export function describePoint(p, accMm, headingDeg = 0) {
+  const [x, y, z] = toVehicle(p, headingDeg);
   return `${m2(y)} m ${y >= 0 ? 'ahead' : 'behind'} · ${m2(x)} m ${x >= 0 ? 'right' : 'left'} · ${m2(z)} m ${z >= 0 ? 'up' : 'down'}`
     + (Number.isFinite(accMm) ? ` (±${Math.round(accMm)} mm)` : '');
 }
 
 // Files for the export from a verdict: primary = antenna 1, secondary = antenna 2 when measured.
-export function guidedExport(sum) {
+export function guidedExport(sum, headingDeg = 0) {
   const pts = sum.points.map((ax) => ax.map((s) => s.mean));
   const acc = sum.points.map((ax) => ax.map((s) => s.suggested));
-  return { pts, acc, built: buildOxtsFiles({ primary: pts[0], primaryAccMm: acc[0], secondary: pts[1] || null }) };
+  return { pts, acc, built: buildOxtsFiles({ primary: pts[0], primaryAccMm: acc[0], secondary: pts[1] || null, vehicleHeadingDeg: headingDeg }) };
 }
 
 // ---------------------------------------------------------------- UI
@@ -98,15 +112,16 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
-const blank = () => ({ n: 0, runs: [], nextId: 1 });
+const blank = (fwd = null) => ({ n: 0, fwd, runs: [], nextId: 1 });
 function loadSession() {
   try {
     const o = JSON.parse(lsGet(SESS_KEY));
     const okPt = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
-    if (!o || (o.n !== 1 && o.n !== 2) || !Array.isArray(o.runs)) return blank();
+    const fwd = o && o.fwd in VEHICLE_FWD ? o.fwd : null;
+    if (!o || (o.n !== 1 && o.n !== 2) || !Array.isArray(o.runs)) return blank(fwd);
     const runs = o.runs.filter((r) => r && Number.isFinite(r.id) && Array.isArray(r.points) && r.points.length === o.n && r.points.every(okPt))
       .map((r) => ({ id: r.id, time: +r.time || 0, points: r.points, baselines: Array.isArray(r.baselines) ? r.baselines : [], quality: String(r.quality || ''), gapMm: Number.isFinite(r.gapMm) ? r.gapMm : null }));
-    return { n: o.n, runs, nextId: Math.max(+o.nextId || 1, ...runs.map((r) => r.id + 1), 1) };
+    return { n: o.n, fwd, runs, nextId: Math.max(+o.nextId || 1, ...runs.map((r) => r.id + 1), 1) };
   } catch { return blank(); }
 }
 
@@ -128,6 +143,7 @@ const seatSvg = `<svg class="g-ill" viewBox="0 0 160 150" role="img" aria-label=
   <rect x="55" y="66" width="50" height="64" rx="8" fill="var(--panel)" stroke="var(--text)" stroke-width="3"/>
   <rect x="71" y="72" width="18" height="5" rx="2.5" fill="var(--text)"/>
 </svg>`;
+const arrowSvg = (deg) => `<svg viewBox="0 0 40 40" aria-hidden="true" style="transform:rotate(${deg}deg)"><path d="M20 4 L34 20 H25 V36 H15 V20 H6 Z" fill="currentColor"/></svg>`;
 const tickSvg = '<svg class="g-ill g-small" viewBox="0 0 100 100" role="img" aria-label="Success"><circle cx="50" cy="50" r="44" fill="var(--ok)"/><path d="M28 52 L44 68 L74 34" stroke="#fff" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const crossSvg = '<svg class="g-ill g-small" viewBox="0 0 100 100" role="img" aria-label="Problem"><circle cx="50" cy="50" r="44" fill="var(--bad)"/><path d="M33 33 L67 67 M67 33 L33 67" stroke="#fff" stroke-width="9" fill="none" stroke-linecap="round"/></svg>';
 const warnSvg = '<svg class="g-ill g-small" viewBox="0 0 100 100" role="img" aria-label="Warning"><circle cx="50" cy="50" r="44" fill="var(--warn)"/><path d="M50 26 V56 M50 68 V72" stroke="#fff" stroke-width="10" fill="none" stroke-linecap="round"/></svg>';
@@ -141,13 +157,14 @@ export function initGuided(api) {
   let verdict = null, finishing = false;
   const save = () => lsSet(SESS_KEY, JSON.stringify(session));
   const N = () => session.n || 1;
+  const heading = () => VEHICLE_FWD[session.fwd] || 0;
   const attemptSteps = ['seat', 'calib', 'move', 'bad'];
 
   // ---- screens
   function dotsHtml() {
     const done = session.runs.length;
     const K = Math.max(1, done + (step === 'done' || step === 'giveup' ? 0 : 1));
-    const items = [{ label: 'Setup', st: session.n ? 'done' : 'cur' }];
+    const items = [{ label: 'Setup', st: session.n && session.fwd ? 'done' : 'cur' }];
     for (let i = 1; i <= K; i++) items.push({ label: `Run ${i}`, st: i <= done ? 'done' : i === done + 1 && attemptSteps.includes(step) ? 'cur' : '' });
     items.push({ label: 'Done', st: step === 'done' ? 'cur' : '' });
     return items.map((d) => `<li class="${d.st}"><i></i><span>${d.label}</span></li>`).join('');
@@ -166,9 +183,17 @@ export function initGuided(api) {
     const n = N(), run = session.runs.length + 1;
     let h = '', actions = '';
     const busy = step === 'calib' || step === 'move';
-    if (step === 'antennas') {
+    if (step === 'vehicle') {
+      const arrow = (edge, deg) => `<button type="button" class="g-arrow g-arrow-${edge}${session.fwd === edge ? ' on' : ''}" data-g="fwd-${edge}" aria-label="Front of the vehicle is past the ${FWD_WORDS[edge]} of the phone">${arrowSvg(deg)}<span>Front</span></button>`;
+      body.innerHTML = `<div class="g-fwd">${arrow('top', 0)}${arrow('left', -90)}
+        <div class="g-fwd-mid"><h2>Which way is the front of the vehicle?</h2><p>Put the phone in its cradle on the INS, then tap the arrow that points to the <b>front of the vehicle</b>.</p></div>
+        ${arrow('right', 90)}${arrow('bottom', 180)}</div>`;
+      dots.innerHTML = dotsHtml();
+      foot.innerHTML = link('advanced', 'Switch to Advanced');
+      return;
+    } else if (step === 'antennas') {
       h = `<div class="g-ill-box">${carSvg(2, 0)}</div><h2>How many GNSS antennas?</h2><p>Count the antennas connected to the INS.</p>`;
-      actions = `<div class="g-row">${btn('ant1', '1 antenna')}${btn('ant2', '2 antennas')}</div>`;
+      actions = `<div class="g-row">${btn('ant1', '1 antenna')}${btn('ant2', '2 antennas')}</div>` + link('vehicle', `Vehicle front: ${FWD_WORDS[session.fwd]} of the phone · change`);
     } else if (step === 'seat') {
       h = `<div class="g-ill-box">${seatSvg}</div><h2>Seat the phone in the INS cradle</h2>
         <p>Square to the INS, screen up, top of the phone pointing to the INS's forward (X) arrow.</p>
@@ -212,10 +237,11 @@ export function initGuided(api) {
   }
 
   function doneHtml() {
-    const sum = verdict.sum, ex = guidedExport(sum);
+    const sum = verdict.sum, ex = guidedExport(sum, heading());
     let h = '<ul class="g-ants">';
-    ex.pts.forEach((p, i) => { h += `<li><b>Antenna ${i + 1}:</b> ${esc(describePoint(p, Math.max(...ex.acc[i])))}</li>`; });
+    ex.pts.forEach((p, i) => { h += `<li><b>Antenna ${i + 1}:</b> ${esc(describePoint(p, Math.max(...ex.acc[i]), heading()))}</li>`; });
     h += '</ul>';
+    h += `<p class="g-note">Vehicle front: ${FWD_WORDS[session.fwd] || 'top'} of the phone ${link('vehicle', 'change')}</p>`;
     if (ex.built.separationM != null) h += `<p class="g-sep">Antenna separation: <b>${ex.built.separationM.toFixed(3)} m</b> — check with a tape measure for NAVconfig.</p>`;
     if (verdict.status === 'done' && verdict.basis === 'estimate') h += `<p class="g-note">${verdict.runs === 1 ? 'Accuracy estimated from this run\'s loop closure.' : `Two runs agree within ${AGREE_MM} mm.`}</p>`;
     if (verdict.status !== 'done') h += `<p class="g-err">Accuracy is only about ±${Math.round(verdict.worstMm)} mm.</p>`;
@@ -264,7 +290,7 @@ export function initGuided(api) {
   }
 
   function doExport() {
-    try { exportMsg = api.saveZip(guidedExport(verdict.sum).built.files); }
+    try { exportMsg = api.saveZip(guidedExport(verdict.sum, heading()).built.files); }
     catch (e) { exportMsg = { ok: false, error: 'Could not build the config files: ' + (e.message || e) }; }
   }
   function enterDone(auto) {
@@ -273,12 +299,19 @@ export function initGuided(api) {
     go('done');
   }
 
-  function resetAll() { session = blank(); save(); lastErr = ''; go('antennas'); }
+  function resetAll() { session = blank(); save(); lastErr = ''; go('vehicle'); }
 
   root.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-g]')?.dataset.g;
     if (!act) return;
-    if (act === 'ant1' || act === 'ant2') { session = { ...blank(), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
+    if (act.startsWith('fwd-')) {
+      session.fwd = act.slice(4); save();
+      if (!session.n) go('antennas');
+      else if (session.runs.length) { verdict = guidedVerdict(session.runs); if (verdict.status === 'done') enterDone(true); else go(verdict.status === 'giveup' ? 'giveup' : 'seat'); }
+      else go('seat');
+    }
+    else if (act === 'vehicle') go('vehicle');
+    else if (act === 'ant1' || act === 'ant2') { session = { ...blank(session.fwd), n: act === 'ant1' ? 1 : 2 }; save(); go('seat'); }
     else if (act === 'start') await startRun();
     else if (act === 'stop') finish();
     else if (act === 'next' || act === 'retry' || act === 'confirm') go('seat');
@@ -334,7 +367,8 @@ export function initGuided(api) {
     if (active) {
       session = loadSession();
       lastErr = '';
-      if (session.n && session.runs.length) {
+      if (!session.fwd) step = 'vehicle';
+      else if (session.n && session.runs.length) {
         verdict = guidedVerdict(session.runs);
         if (verdict.status === 'done') { exportMsg = null; step = 'done'; }
         else if (verdict.status === 'giveup') step = 'giveup';

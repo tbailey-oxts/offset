@@ -1,6 +1,6 @@
 {
-  "version": "0.25",
-  "date": "2026-12-16",
+  "version": "0.26",
+  "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided setup: two-antenna runs pass at ±200 mm (one antenna stays at ±150 mm)."
+  "notes": "Guided setup starts by asking which way the vehicle faces; the export's .vat heading follows it."
 }
