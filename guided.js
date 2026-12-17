@@ -82,12 +82,14 @@ export function runProblem(run, N) {
 // the INS X arrow, screen up) -> the vehicle's heading in INS axes (the .vat heading): 0 = INS X, 90 = INS right.
 // The dial sets any heading; these are the square ones (also how sessions saved by v0.26 stored it).
 export const VEHICLE_FWD = { top: 0, right: 90, bottom: 180, left: -90 };
-export const SNAP_DEG = 6; // the dial clicks to a square direction within this
-// Finger angle on the dial (0 = top of the phone, clockwise) -> heading: whole degrees, -179..180, square when close.
+// For now the vehicle must sit square to the INS (OXTS software needs extra features for other angles), so the dial
+// only takes the four square directions. Set SNAP_DEG below 45 to allow any whole degree again (square within it).
+export const SNAP_DEG = 45;
+// Finger angle on the dial (0 = top of the phone, clockwise) -> heading: -179..180, square within SNAP_DEG.
 export function dialHeading(deg) {
   let h = Math.round(deg);
-  const sq = Math.round(h / 90) * 90;
-  if (Math.abs(h - sq) <= SNAP_DEG) h = sq;
+  const sq = Math.round(deg / 90) * 90;
+  if (Math.abs(deg - sq) <= SNAP_DEG) h = sq;
   h = ((h + 180) % 360 + 360) % 360 - 180;
   return h === -180 ? 180 : h;
 }
@@ -122,11 +124,11 @@ export function guidedExport(sum, vehicle = 0) {
   const rows = VD.rowsFromUp(v.up);
   const deg = Array.isArray(v.fwd) ? VD.devToDial(v.fwd, rows) : 0;
   if (!Number.isFinite(deg)) throw new Error('The vehicle direction was set with the phone in a different position — set it again with the phone in its cradle.');
-  const dial = Math.round(deg * 10) / 10;
+  const dial = dialHeading(deg);
   const pts = sum.points.map((ax) => ax.map((s) => s.mean));
   const acc = sum.points.map((ax) => ax.map((s) => s.suggested));
   const body = pts.map((p) => VD.toBody(p, rows)), bodyAcc = acc.map((a) => VD.accToBody(a, rows));
-  const att = VD.vehicleAttitude(rows, dial).map((a) => VD.squareDeg(a));
+  const att = SNAP_DEG >= 45 ? VD.squareAttitude(rows, dial) : VD.vehicleAttitude(rows, dial).map((a) => VD.squareDeg(a));
   return { pts, acc, deg: dial, mount: VD.mountKind(v.up), att,
     built: buildOxtsFiles({ primary: body[0], primaryAccMm: bodyAcc[0], secondary: body[1] || null, vehicleAttDeg: att, vehicleHeadingAccDeg: headingAccDeg(Math.round(dial)) }) };
 }
@@ -179,10 +181,10 @@ const miniArrow = (deg) => `<svg class="g-mini" viewBox="0 0 40 40" aria-hidden=
 // Two looks for the dial, switchable at the bottom of the screen (kept between visits) to try both on people.
 const DIAL_KEY = 'offsetDialStyle';
 const simpleNote = (up) => (VD.mountKind(up) === 'flat'
-  ? 'With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. Roughly is fine.'
+  ? 'With the phone in its cradle on the INS, drag the arrow to point at the <b>front of the vehicle</b>. It clicks to the four sides of the INS.'
   : 'The INS is on its side, so this is a <b>view from above</b> — the red edge is the phone\'s screen. Hold the phone in its cradle and drag the arrow to point at the <b>front of the vehicle</b>.');
 const carNote = (up) => (VD.mountKind(up) === 'flat'
-  ? 'With the phone in its cradle on the INS, drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>. Roughly is fine.'
+  ? 'With the phone in its cradle on the INS, drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>. It clicks to the four sides of the INS.'
   : 'The INS is on its side. The picture is drawn as you see it through the phone\'s screen. Hold the phone in its cradle and drag round the circle until the <b>red arrow and the car point to the front of the vehicle</b>.');
 
 // The dial: the INS with the phone on it, a faint car and the red front arrow, all turning with your finger.

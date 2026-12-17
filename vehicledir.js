@@ -52,6 +52,23 @@ export function squareDeg(d, tol = 8) {
   return h === -180 ? 180 : h;
 }
 
+// As vehicleAttitude, but the vehicle is taken to sit square to the INS: its front and down are each snapped to the
+// nearest INS axis, so heading, pitch and roll are all multiples of 90 (also when the vehicle front is along INS Z).
+export function squareAttitude(rows, deg) {
+  const near = (v, skip) => {
+    let k = -1;
+    for (let i = 0; i < 3; i++) if (i !== skip && (k < 0 || Math.abs(v[i]) > Math.abs(v[k]))) k = i;
+    const a = [0, 0, 0]; a[k] = v[k] < 0 ? -1 : 1; return [a, k];
+  };
+  const [f, kf] = near(devToIns(dialToDev(deg, rows)), -1);
+  const [d] = near(devToIns(rows[2].map((v) => -v)), kf);
+  const r = cross(d, f);
+  const att = Math.abs(f[2]) === 1
+    ? [Math.atan2(-r[0], r[1]) * D, -f[2] * 90, 0] // front along INS Z: pitch ±90, roll folded into heading
+    : [Math.atan2(f[1], f[0]) * D, 0, Math.atan2(r[2], d[2]) * D];
+  return att.map((a) => squareDeg(a) + 0);
+}
+
 // The vehicle (level, front at dial angle deg) relative to the INS: heading, pitch, roll (degrees, OXTS .vat order),
 // as Z-Y-X Euler angles of the vehicle's axes expressed in INS axes. Flat INS: [deg, 0, 0].
 export function vehicleAttitude(rows, deg) {

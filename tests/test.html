@@ -358,12 +358,12 @@ try {
     }
     {
       const d = [3, -5, 7, 33.4, 87, 95, 175, -178, 184, 271, -100].map(GD.dialHeading);
-      const want = '0,0,7,33,90,90,180,180,180,-90,-100';
-      add({ name: '20y Guided: dial -> whole degrees, clicks to square within 6°', expected: want, got: d.join(), errText: '', tol: 'exact', status: d.join() === want ? 'PASS' : 'FAIL' });
+      const want = '0,0,0,0,90,90,180,180,180,-90,-90';
+      add({ name: '20y Guided: dial only takes the four square directions', expected: want, got: d.join(), errText: '', tol: 'exact', status: d.join() === want ? 'PASS' : 'FAIL' });
       const f = GD.guidedExport({ points: [[0, 1000, 0].map((v) => ({ mean: v, suggested: 80 }))] }, 33).built.files;
-      const okA = f['mobile.vat'] === '33.000000\r\n0.000000\r\n0.000000\r\n' && f['mobile.vaa'] === '10.000000\r\n5.000000\r\n5.000000\r\n';
-      const t = GD.describePoint([0, 1000, 0], NaN, 33);
-      add({ name: '20z Guided: dial at 33° -> .vat 33, .vaa heading 10; 1 m along the phone top = 0.84 ahead, 0.54 left', expected: 'vat 33 / vaa 10 / 0.84 m ahead · 0.54 m left', got: JSON.stringify([f['mobile.vat'], f['mobile.vaa']]) + ' ' + t, errText: '', tol: 'exact', status: okA && t === '0.84 m ahead · 0.54 m left · 0.00 m up' ? 'PASS' : 'FAIL' });
+      const okA = f['mobile.vat'] === '0.000000\r\n0.000000\r\n0.000000\r\n' && f['mobile.vaa'] === '5.000000\r\n5.000000\r\n5.000000\r\n';
+      const f2 = GD.guidedExport({ points: [[0, 1000, 0].map((v) => ({ mean: v, suggested: 80 }))] }, 62).built.files['mobile.vat'];
+      add({ name: '20z Guided: an old 33° / 62° direction exports square -> .vat 0 / 90, .vaa heading 5', expected: 'vat 0 / vaa 5 / vat 90', got: JSON.stringify([f['mobile.vat'], f['mobile.vaa'], f2]), errText: '', tol: 'exact', status: okA && f2 === '90.000000\r\n0.000000\r\n0.000000\r\n' ? 'PASS' : 'FAIL' });
     }
     {
       const VD = await import(`../vehicledir.js?v=${v}`);
@@ -431,6 +431,13 @@ try {
         feed([1, 0, 0], [0, 0, 0], 20); const mid = ft.up[0];
         feed([1, 0, 0], [0, 0, 0], 300); const end = ft.up[0];
         add({ name: '21j Dial (app setting): gyro ignored, tilt followed smoothly (~0.4 s)', expected: 'deg 0; up x 0.3-0.6 after 0.2 s, ~1 after 3 s', got: `${d0.toFixed(2)} / ${mid.toFixed(2)} / ${end.toFixed(3)}`, errText: '', tol: '', status: Math.abs(d0) < 1e-6 && mid > 0.3 && mid < 0.6 && end > 0.999 ? 'PASS' : 'FAIL' });
+      }
+      {
+        // Square attitude: a slightly tilted side mount still exports exact quarter turns, and front along INS Z works.
+        const tilt = VD.rowsFromUp([0.985, 0.1, 0.14]);
+        const s1 = VD.squareAttitude(tilt, 0), s2 = VD.squareAttitude(R, 90), s3 = VD.squareAttitude(VD.rowsFromUp(VD.FLAT_UP), 180);
+        const ok = s1.join() === '0,0,90' && s2.join() === '90,-90,0' && s3.join() === '180,0,0';
+        add({ name: '21k Square attitude: tilted side mount -> 0/0/90; front along INS Z -> 90/-90/0; flat 180 -> 180/0/0', expected: '0,0,90 | 90,-90,0 | 180,0,0', got: [s1, s2, s3].map((x) => x.join()).join(' | '), errText: '', tol: 'exact', status: ok ? 'PASS' : 'FAIL' });
       }
       const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);
       const attB = tB.result ? VD.vehicleAttitude(VD.rowsFromUp(tB.result.up0), VD.devToDial(tB.result.fDev, VD.rowsFromUp(tB.result.up0))).map((q) => VD.squareDeg(q)) : [];

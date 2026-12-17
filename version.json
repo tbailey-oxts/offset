@@ -1,6 +1,6 @@
 {
-  "version": "0.32",
+  "version": "0.33",
   "date": "2026-12-17",
   "apkUrl": "https://github.com/tbailey-oxts/offset/releases/download/android-latest/offset.apk",
-  "notes": "Guided direction dial: follows the phone's tilt only (smoothed accelerometer, no gyro), so it no longer jitters."
+  "notes": "Guided: vehicle direction limited to the four sides of the INS; exported heading, pitch and roll are always multiples of 90 degrees."
 }
