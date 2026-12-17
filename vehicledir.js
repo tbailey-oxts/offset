@@ -266,21 +266,24 @@ export class PointTracker {
     return this.state;
   }
 }
-// Keeps the vehicle front fixed in the world while the phone is turned: the gyro turns it in phone axes, gravity keeps
-// it horizontal. Not turned while the phone is still (and the gyro offset is learnt then), so it does not creep.
+// Live phone attitude for the dial. Gravity (accelerometer, smoothed with a ~0.4 s time constant) tilts the picture.
+// followTurn (off in the app: the gyro made it jittery) would also keep the front fixed in the world as the phone
+// turns: the gyro turns it in phone axes, not while still (when the gyro offset is learnt).
+export const GRAVITY_TAU_S = 0.4;
 export class FrontTracker {
-  constructor(f, up) { this.up = unit(okVec(up) ? up : FLAT_UP); this.f = this.flat(f); this.bias = [0, 0, 0]; this.buf = []; this.lastT = null; this.n = 0; }
+  constructor(f, up, followTurn = false) { this.up = unit(okVec(up) ? up : FLAT_UP); this.f = this.flat(f); this.followTurn = followTurn; this.bias = [0, 0, 0]; this.buf = []; this.lastT = null; this.n = 0; }
   flat(f) { const h = add(f, mulS(this.up, -dot(f, this.up))); return norm(h) > 1e-6 ? unit(h) : rowsFromUp(this.up)[1]; }
   setDial(deg) { this.f = dialToDev(deg, rowsFromUp(this.up)); }
   deg() { return devToDial(this.f, rowsFromUp(this.up)); }
   add(s) {
     this.n++;
     const a = [s.ax, s.ay, s.az], g = norm(a);
-    if (g > 5) this.up = unit(add(mulS(this.up, 0.92), mulS(a, 0.08 / g)));
-    this.buf.push(s);
-    while (this.buf.length && this.buf[0].t < s.t - 0.5) this.buf.shift();
     const dt = this.lastT === null ? 0 : Math.min(0.1, Math.max(0, s.t - this.lastT));
     this.lastT = s.t;
+    if (g > 5) { const k = this.n === 1 ? 1 : 1 - Math.exp(-dt / GRAVITY_TAU_S); this.up = unit(add(mulS(this.up, 1 - k), mulS(a, k / g))); }
+    if (!this.followTurn) return;
+    this.buf.push(s);
+    while (this.buf.length && this.buf[0].t < s.t - 0.5) this.buf.shift();
     const w0 = this.buf[0];
     const still = this.buf.length >= 5 && s.t - w0.t >= 0.4 && stillnessOf(this.buf).still;
     if (still) {

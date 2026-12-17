@@ -258,7 +258,7 @@ export function initGuided(api) {
         const d = okV3(session.fwd) ? VD.devToDial(session.fwd, VD.rowsFromUp(dialUp)) : 0;
         dialDeg = Number.isFinite(d) ? dialHeading(d) : 0;
         if (!ft) ft = new VD.FrontTracker(VD.dialToDev(dialDeg, VD.rowsFromUp(dialUp)), dialUp);
-        else { dialUp = ft.up; const e = ft.deg(); if (Number.isFinite(e)) dialDeg = Math.round(e); }
+        else dialUp = ft.up;
       }
       h = `<h2>Which way is the front of the vehicle?</h2><p id="gDialNote">${pointed ? 'Measured from how you turned the phone. Drag the arrow if it looks wrong, then press Next.' : dialNote(dialUp)}</p>
         <div class="g-dial-box">${dialSvg(simpleDial, dialDeg, dialUp)}</div><p id="gSenseMsg" class="g-note">${esc(senseMsg)}</p>`;
@@ -432,17 +432,17 @@ export function initGuided(api) {
     }
     if (dragging && performance.now() - lastDragT > 1000) dragging = false;
     if (step === 'vehicle' && !pointed) {
-      const live = ft && ft.n > 0, msg = live ? 'Motion sensors live — the picture follows the phone.' : performance.now() - senseT0 > 2500 ? 'No motion sensor readings yet, so the picture won\'t follow the phone.' : '';
+      const live = ft && ft.n > 0, msg = live ? 'Motion sensors live — the picture follows the phone\'s tilt.' : performance.now() - senseT0 > 2500 ? 'No motion sensor readings yet, so the picture won\'t follow the phone.' : '';
       if (msg !== senseMsg && !(senseMsg && !sense)) { senseMsg = msg; const sm = $('gSenseMsg'); if (sm) sm.textContent = msg; }
     }
     if (step !== 'vehicle' || pointed || dragging || !ft || !ft.n) return;
-    // the picture follows the phone: gravity tilts it, the gyro keeps the car pointing the same way in the world
-    const up = ft.up, d = ft.deg();
+    // the picture follows the phone's tilt (smoothed gravity); the arrow stays where you put it on the screen
+    const up = ft.up;
     liveUp = up;
     const tilt = Math.acos(Math.min(1, up[0] * dialUp[0] + up[1] * dialUp[1] + up[2] * dialUp[2])) * 180 / Math.PI;
-    if (!Number.isFinite(d) || (tilt < 1 && Math.abs(((d - dialDeg + 540) % 360) - 180) < 0.5)) return;
+    if (tilt < 1.5) return;
     const kindChanged = VD.mountKind(up) !== VD.mountKind(dialUp);
-    dialUp = up; dialDeg = Math.round(d * 2) / 2;
+    dialUp = up;
     redrawDial();
     const note = $('gDialNote');
     if (note && kindChanged) note.innerHTML = dialNote(dialUp);

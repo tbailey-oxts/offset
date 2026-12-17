@@ -416,11 +416,21 @@ try {
       }
       {
         // Dial follows the phone: front set straight ahead, phone turned 90° left (flat) -> front now at the phone's right.
-        const ft = new VD.FrontTracker([0, 1, 0], VD.FLAT_UP), b = [0.003, -0.002, 0.004];
+        const ft = new VD.FrontTracker([0, 1, 0], VD.FLAT_UP, true), b = [0.003, -0.002, 0.004];
         let t = 0; const feed = (w, n) => { for (let i = 0; i < n; i++) { ft.add({ t, ax: 0, ay: 0, az: 9.81, gx: w[0] + b[0], gy: w[1] + b[1], gz: w[2] + b[2] }); t += 0.01; } };
         feed([0, 0, 0], 100); feed([0, 0, Math.PI / 2], 100); feed([0, 0, 0], 300);
         const d = ft.deg();
         add({ name: '21i Dial follows the phone: turned 90° left, car stays put (front now at +90), no creep while still', expected: '90 ±2', got: d.toFixed(2), errText: '', tol: '2°', status: Math.abs(d - 90) < 2 ? 'PASS' : 'FAIL' });
+      }
+      {
+        // App setting: tilt only. Turning the phone leaves the arrow alone; tipping onto its side moves "up" there smoothly.
+        const ft = new VD.FrontTracker([0, 1, 0], VD.FLAT_UP);
+        let t = 0; const feed = (a, w, n) => { for (let i = 0; i < n; i++) { ft.add({ t, ax: 9.81 * a[0], ay: 9.81 * a[1], az: 9.81 * a[2], gx: w[0], gy: w[1], gz: w[2] }); t += 0.01; } };
+        feed([0, 0, 1], [0, 0, 1.5], 100);
+        const d0 = ft.deg();
+        feed([1, 0, 0], [0, 0, 0], 20); const mid = ft.up[0];
+        feed([1, 0, 0], [0, 0, 0], 300); const end = ft.up[0];
+        add({ name: '21j Dial (app setting): gyro ignored, tilt followed smoothly (~0.4 s)', expected: 'deg 0; up x 0.3-0.6 after 0.2 s, ~1 after 3 s', got: `${d0.toFixed(2)} / ${mid.toFixed(2)} / ${end.toFixed(3)}`, errText: '', tol: '', status: Math.abs(d0) < 1e-6 && mid > 0.3 && mid < 0.6 && end > 0.999 ? 'PASS' : 'FAIL' });
       }
       const tB = simPoint(SIDE, [0, Math.PI / 2, 0], 1);
       const attB = tB.result ? VD.vehicleAttitude(VD.rowsFromUp(tB.result.up0), VD.devToDial(tB.result.fDev, VD.rowsFromUp(tB.result.up0))).map((q) => VD.squareDeg(q)) : [];
