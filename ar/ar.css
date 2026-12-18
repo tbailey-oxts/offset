@@ -26,6 +26,7 @@ details { margin-top: 18px; }
 #live { position: fixed; inset: 0; pointer-events: none; }
 #bar { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 8px; }
 #bar span { background: var(--panel); border-radius: 10px; padding: 4px 10px; font-size: 0.85rem; }
+#peek { position: absolute; top: calc(max(10px, env(safe-area-inset-top)) + 34px); left: 10px; width: 42vw; border: 2px solid #fff; border-radius: 6px; background: #000; }
 #track.bad { background: var(--accent); color: #fff; }
 #panel { position: absolute; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); background: var(--panel); border-radius: 14px; padding: 10px 12px; pointer-events: auto; max-height: 46vh; overflow: auto; }
 #hintLive { margin: 0 0 6px; font-size: 0.9rem; color: var(--muted); }

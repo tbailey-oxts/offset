@@ -1,8 +1,8 @@
 // AR marker measuring (test): WebXR immersive-ar (ARCore on Android Chrome) + raw camera access + OpenCV ArUco.
 // Each camera frame read is paired with the camera pose of the same XRFrame, so every marker sighting lands in one
 // world space even when markers are never in view together.
-import * as AP from './arpose.js?v=0.2';
-import { loadCv, Detector } from './detect.js?v=0.2';
+import * as AP from './arpose.js?v=0.3';
+import { loadCv, Detector } from './detect.js?v=0.3';
 
 const $ = (id) => document.getElementById(id);
 const SET_KEY = 'offsetArSettings';
@@ -46,7 +46,8 @@ const status = (t) => { $('status').textContent = t; };
 
 // ---------------------------------------------------------------- AR session
 let session = null, gl = null, refSpace = null, binding = null, fb = null, buf = null, lastDetect = 0;
-let stat = { frames: 0, ms: 0, t0: performance.now(), lost: false };
+let stat = { frames: 0, ms: 0, t0: performance.now(), lost: false, cam: '', lum: 0, fbErr: 0, glErr: 0 };
+let peekOn = false, snapWanted = false;
 
 $('start').addEventListener('click', async () => {
   try {
@@ -102,8 +103,18 @@ function onFrame(t, frame) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
   if (!buf || buf.length !== w * h * 4) buf = new Uint8Array(w * h * 4);
+  const fbs = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  stat.fbErr = fbs === gl.FRAMEBUFFER_COMPLETE ? 0 : fbs;
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+  stat.glErr = gl.getError();
   gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  // diagnostics: what the detector actually gets
+  stat.cam = `${w}×${h}`;
+  let sum = 0, n = 0;
+  for (let i = 0; i < buf.length; i += 4 * 97) { sum += buf[i] + buf[i + 1] + buf[i + 2]; n += 3; }
+  stat.lum = n ? sum / n : 0;
+  if (peekOn) drawPeek(w, h);
+  if (snapWanted) { snapWanted = false; saveFrame(w, h); }
 
   const K = AP.intrinsicsFromProjection(view.projectionMatrix, w, h);
   const camToWorld = Array.from(view.transform.matrix);
@@ -193,6 +204,38 @@ $('pause').addEventListener('click', () => { paused = !paused; $('pause').textCo
 $('clearAll').addEventListener('click', () => { if (confirm('Forget all markers?')) { store.clear(); origin = null; renderList(true); } });
 $('exit').addEventListener('click', () => session?.end());
 $('save').addEventListener('click', save);
+$('peekBtn').addEventListener('click', () => { peekOn = !peekOn; $('peek').hidden = !peekOn; $('peekBtn').textContent = peekOn ? 'Hide view' : 'Camera view'; });
+$('snap').addEventListener('click', () => { snapWanted = true; });
+
+// The image as the detector sees it (after the current flip setting), as a canvas.
+function frameCanvas(w, h, step) {
+  const flip = flipMode ?? true, W = Math.floor(w / step), H = Math.floor(h / step);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), im = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const sy = flip ? h - 1 - y * step : y * step;
+    for (let x = 0; x < W; x++) {
+      const si = (sy * w + x * step) * 4, di = (y * W + x) * 4;
+      im.data[di] = buf[si]; im.data[di + 1] = buf[si + 1]; im.data[di + 2] = buf[si + 2]; im.data[di + 3] = 255;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+function drawPeek(w, h) {
+  const src = frameCanvas(w, h, Math.max(1, Math.round(w / 240)));
+  const c = $('peek'); c.width = src.width; c.height = src.height;
+  c.getContext('2d').drawImage(src, 0, 0);
+}
+function saveFrame(w, h) {
+  frameCanvas(w, h, 1).toBlob((b) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `ar-frame-${w}x${h}-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, 'image/png');
+}
 
 function showTrack() {
   const el = $('track');
@@ -200,14 +243,15 @@ function showTrack() {
   el.classList.toggle('bad', stat.lost);
 }
 function showRate() {
-  $('rate').textContent = paused ? 'Paused' : `detect ${Math.round(stat.ms)} ms · flip ${flipMode === null ? '?' : flipMode ? 'y' : 'n'}`;
+  const err = (stat.fbErr ? ` · FB 0x${stat.fbErr.toString(16)}` : '') + (stat.glErr ? ` · GL 0x${stat.glErr.toString(16)}` : '');
+  $('rate').textContent = paused ? 'Paused' : `cam ${stat.cam} · lum ${Math.round(stat.lum)}${err} · detect ${Math.round(stat.ms)} ms · flip ${flipMode === null ? '?' : flipMode ? 'y' : 'n'}`;
 }
 
 // ---------------------------------------------------------------- save
 function results() {
   const edge = settings.edgeMm / 1000, ids = store.ids(), o = origin !== null ? store.summary(origin, edge) : null;
   return {
-    app: 'Offset AR markers test 0.2', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
+    app: 'Offset AR markers test 0.3', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
     frame: 'WebXR local space: metres, y up; x/z follow the phone heading at the start of the session',
     markers: ids.map((id) => {
       const sm = store.summary(id, edge);

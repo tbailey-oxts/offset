@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Offset AR markers (test)</title>
-<link rel="stylesheet" href="ar.css?v=0.2">
+<link rel="stylesheet" href="ar.css?v=0.3">
 </head>
 <body>
 <!-- One root: the normal page before AR, and the layer drawn over the camera during AR (WebXR DOM overlay). -->
@@ -33,7 +33,7 @@
       <label>Lens field of view across <input id="fov" type="number" value="65" min="20" max="120"> °</label>
       <div id="photoOut"></div>
     </details>
-    <p class="ver">AR test 0.2 · <a href="../">Offset</a></p>
+    <p class="ver">AR test 0.3 · <a href="../">Offset</a></p>
   </section>
 
   <section id="live" hidden>
@@ -41,6 +41,7 @@
       <span id="track"></span>
       <span id="rate"></span>
     </div>
+    <canvas id="peek" hidden></canvas>
     <div id="panel">
       <p id="hintLive">Point the camera at a marker. Tap an ID to make it the origin.</p>
       <table id="list"><thead><tr><th>ID</th><th>seen</th><th>±mm</th><th id="relHead">from origin (mm)</th><th></th></tr></thead><tbody></tbody></table>
@@ -51,9 +52,13 @@
         <button id="clearAll" class="sec">Clear</button>
         <button id="exit" class="sec">Exit</button>
       </div>
+      <div class="row">
+        <button id="peekBtn" class="sec">Camera view</button>
+        <button id="snap" class="sec">Save frame</button>
+      </div>
     </div>
   </section>
 </div>
-<script type="module" src="app.js?v=0.2"></script>
+<script type="module" src="app.js?v=0.3"></script>
 </body>
 </html>
