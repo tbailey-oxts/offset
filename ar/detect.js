@@ -1,5 +1,5 @@
 // ArUco detection and marker pose with OpenCV.js (4.x, self-hosted in ar/lib so the page needs no outside server).
-import { ippeSquare, viewQuality } from './arpose.js?v=0.3';
+import { ippeSquare, viewQuality } from './arpose.js?v=0.4';
 
 // Load ar/lib/opencv.js once; resolves to the ready cv object.
 let loading = null;

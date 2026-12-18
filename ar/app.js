@@ -1,13 +1,14 @@
 // AR marker measuring (test): WebXR immersive-ar (ARCore on Android Chrome) + raw camera access + OpenCV ArUco.
 // Each camera frame read is paired with the camera pose of the same XRFrame, so every marker sighting lands in one
 // world space even when markers are never in view together.
-import * as AP from './arpose.js?v=0.3';
-import { loadCv, Detector } from './detect.js?v=0.3';
+import * as AP from './arpose.js?v=0.4';
+import { loadCv, Detector } from './detect.js?v=0.4';
 
 const $ = (id) => document.getElementById(id);
 const SET_KEY = 'offsetArSettings';
 const DETECT_MS = 200;               // detection rate (~5 Hz); the camera keeps running in between
 const MAX_REPROJ_PX = 1.5, MIN_SIDE_PX = 24, MIN_FACING = 0.25; // sightings worse than this are not used
+const MAX_DIST_SIZES = 20; // ignore sightings from further than 20 marker widths (1 m for 50 mm markers): too few pixels
 
 const settings = Object.assign({ markerMm: 40, edgeMm: 0 }, JSON.parse(localStorage.getItem(SET_KEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(settings));
@@ -130,7 +131,7 @@ function onFrame(t, frame) {
 
   const used = [];
   for (const d of dets) {
-    const ok = !lost && d.reprojPx <= MAX_REPROJ_PX && d.sidePx >= MIN_SIDE_PX && d.facing >= MIN_FACING;
+    const ok = !lost && d.reprojPx <= MAX_REPROJ_PX && d.sidePx >= MIN_SIDE_PX && d.facing >= MIN_FACING && d.dist <= MAX_DIST_SIZES * mm;
     if (ok) {
       // keep both possible poses (the second only if it explains the corners nearly as well); the store votes
       const cands = [d, d.alt].filter((x) => x && x.reprojPx <= Math.max(MAX_REPROJ_PX, 2 * d.reprojPx)).map((x) => {
@@ -251,7 +252,7 @@ function showRate() {
 function results() {
   const edge = settings.edgeMm / 1000, ids = store.ids(), o = origin !== null ? store.summary(origin, edge) : null;
   return {
-    app: 'Offset AR markers test 0.3', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
+    app: 'Offset AR markers test 0.4', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
     frame: 'WebXR local space: metres, y up; x/z follow the phone heading at the start of the session',
     markers: ids.map((id) => {
       const sm = store.summary(id, edge);
