@@ -208,8 +208,81 @@ export function voteCentres(sightings, edgeM, radiusM = Math.max(0.3 * edgeM, 0.
   return { ...summarise(chosen), agree: bestScore / cand.length };
 }
 
+// ---- Orientation of a marker (for the vehicle axes).
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+const madd = (a, b, k = 1) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
+const neg3 = (a) => [-a[0], -a[1], -a[2]];
+
+// Which way a marker faces and which way its top edge points, chosen over many sightings. Each sighting has one or two
+// candidate poses (the two IPPE answers); the right ones agree on the normal from every viewpoint, the mirror answers
+// scatter. Hypotheses = candidate normals; the winner is the one most sightings have a candidate within tolDeg of.
+// Returns { normal, yAxis (in the marker plane, towards its top edge), n (sightings used), headingSdDeg } or null.
+export function voteAxes(sightings, tolDeg = 12) {
+  const per = sightings.map((s) => (s.cands || []).filter((c) => c.normal && c.yAxis && Math.hypot(...c.normal) > 0.5 && Math.hypot(...c.yAxis) > 0.5)).filter((a) => a.length);
+  if (!per.length) return null;
+  const cosTol = Math.cos(tolDeg * Math.PI / 180);
+  const all = per.flat(), step = Math.max(1, Math.floor(all.length / 80));
+  let best = null, bestScore = -1;
+  for (let i = 0; i < all.length; i += step) {
+    const h = unit3(all[i].normal);
+    let score = 0;
+    for (const a of per) if (a.some((c) => dot3(unit3(c.normal), h) >= cosTol)) score++;
+    if (score > bestScore) { bestScore = score; best = h; }
+  }
+  const used = [];
+  for (const a of per) {
+    let bc = null, bd = -2;
+    for (const c of a) { const d = dot3(unit3(c.normal), best); if (d > bd) { bd = d; bc = c; } }
+    if (bd >= cosTol) used.push(bc);
+  }
+  let nSum = [0, 0, 0], ySum = [0, 0, 0];
+  for (const c of used) { nSum = madd(nSum, unit3(c.normal)); ySum = madd(ySum, unit3(c.yAxis)); }
+  const normal = unit3(nSum);
+  const yAxis = unit3(madd(ySum, normal, -dot3(ySum, normal)));
+  const e2 = cross3(normal, yAxis);
+  let sc = 0, ss = 0;
+  for (const c of used) { const y = unit3(c.yAxis), a = Math.atan2(dot3(y, e2), dot3(y, yAxis)); sc += Math.cos(a); ss += Math.sin(a); }
+  const R = Math.min(1, Math.hypot(sc, ss) / used.length);
+  const headingSdDeg = Math.sqrt(-2 * Math.log(Math.max(R, 1e-9))) * 180 / Math.PI;
+  return { normal, yAxis, n: used.length, headingSdDeg };
+}
+
+// The vehicle axes (OXTS: X forward, Y right, Z down; right-handed so fwd x right = down) in world coordinates, from
+// the INS marker's averaged normal and top-edge axis (voteAxes). topEdge says where the marker's top edge points on the
+// vehicle: 'forward' | 'back' | 'left' | 'right'. For a marker lying flat (normal = up), viewed from above:
+//   forward: fwd = t;   back: fwd = -t;   left (t = vehicle left): fwd = t x up;   right: fwd = up x t.
+// up = 'gravity': vehicle up is world +y (the vehicle is parked level) and fwd is flattened onto the horizontal plane;
+// if that leaves < 0.3 of its length the marker is too steep (e.g. on a wall) and it falls back to up = 'marker'
+// (vehicle up = marker normal), with steep: true. Then right = down x fwd.
+export function vehicleFrame(ins, { topEdge = 'forward', up = 'gravity' } = {}) {
+  const n = unit3(ins.normal), t = unit3(ins.yAxis);
+  const tiltDeg = Math.acos(Math.max(-1, Math.min(1, n[1]))) * 180 / Math.PI;
+  const rawFwd = (u) => (topEdge === 'back' ? neg3(t) : topEdge === 'left' ? cross3(t, u) : topEdge === 'right' ? cross3(u, t) : t);
+  const flatten = (f, u) => madd(f, u, -dot3(f, u));
+  let upW = up === 'gravity' ? [0, 1, 0] : n, mode = up === 'gravity' ? 'gravity' : 'marker', steep = false;
+  let f = flatten(rawFwd(upW), upW);
+  if (mode === 'gravity' && Math.hypot(...f) < 0.3) { steep = true; mode = 'marker'; upW = n; f = flatten(rawFwd(upW), upW); }
+  const fwd = unit3(f), down = neg3(upW), right = cross3(down, fwd);
+  return { fwd, right, down, tiltDeg, steep, up: mode };
+}
+
+// Position p relative to the INS position, along the vehicle axes: [x forward, y right, z down] (metres).
+export function toVehicle(frame, insPos, p) {
+  const d = [p[0] - insPos[0], p[1] - insPos[1], p[2] - insPos[2]];
+  return [dot3(d, frame.fwd), dot3(d, frame.right), dot3(d, frame.down)];
+}
+
+// A depth-image sample -> world point. P: view projection matrix (column-major), camToWorld: view.transform.matrix,
+// (x, y): normalised view coordinates (0..1, origin top-left), d: depth in metres along the camera's viewing axis.
+export function unprojectDepth(P, camToWorld, x, y, d) {
+  const nx = 2 * x - 1, ny = 1 - 2 * y;
+  return m4Point(camToWorld, [d * (nx + P[8]) / P[0], d * (ny + P[9]) / P[5], -d]);
+}
+
 // Keeps the sightings for each marker ID (bounded), and summarises them.
-// A sighting is { cands: [{ centre, normal }, ...] (one or two world poses of the face), ...info }.
+// A sighting is { cands: [{ centre, normal, yAxis }, ...] (one or two world poses of the face), ...info }.
 export class MarkerStore {
   constructor(maxPerId = 300) { this.max = maxPerId; this.byId = new Map(); }
   add(id, cands, info = {}) {
@@ -220,6 +293,7 @@ export class MarkerStore {
   }
   clear(id) { if (id === undefined) this.byId.clear(); else this.byId.delete(id); }
   ids() { return [...this.byId.keys()].sort((a, b) => a - b); }
-  summary(id, edgeM = 0) { const a = this.byId.get(id); return a && a.length ? voteCentres(a, edgeM) : null; }
+  // Position (voted cube centre) plus `axes` = voteAxes (face normal and top-edge direction), or null if none.
+  summary(id, edgeM = 0) { const a = this.byId.get(id); return a && a.length ? { ...voteCentres(a, edgeM), axes: voteAxes(a) } : null; }
   samples(id) { return this.byId.get(id) || []; }
 }

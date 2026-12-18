@@ -12,8 +12,10 @@ table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:4p
 <script type="module">
 const v = Date.now();
 const A = await import(`./arpose.js?v=${v}`);
-const { intrinsicsFromProjection, projectionFromIntrinsics, project, markerCorners, mat3Vec, markerToWorld, cubeCentre, summarise, relative } = A;
+const { voteAxes, vehicleFrame, toVehicle, unprojectDepth, intrinsicsFromProjection, projectionFromIntrinsics, project, markerCorners, mat3Vec, markerToWorld, cubeCentre, summarise, relative } = A;
 const { loadCv, Detector } = await import(`./detect.js?v=${v}`);
+const S3 = await import(`./scene3d.js?v=${v}`);
+const { VoxelCloud } = await import(`./cloud.js?v=${v}`);
 
 const results = [];
 const f = (x, d = 1) => x.toFixed(d);
@@ -115,6 +117,104 @@ try {
     const r = relative([1, 1, 1], [4, 13, 5]);
     const ok = Math.abs(r.level - 5) < 1e-12 && Math.abs(r.up - 12) < 1e-12 && Math.abs(r.total - 13) < 1e-12;
     check('6 relative level/up/total', 'level 5, up 12, total 13', `level ${r.level}, up ${r.up}, total ${r.total}`, '-', '1e-12', ok);
+  }
+
+  // ---------- 10-18: vehicle axes, depth unprojection, 3D helpers, voxel cloud ----------
+  const a3 = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) / RAD;
+  const maxAbs = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
+  const rv = (axis, deg, p) => mat3Vec(rot(axis, deg * RAD), p);
+  const heading = (psiDeg) => { const p = psiDeg * RAD; return { fwd: [Math.sin(p), 0, -Math.cos(p)], right: [Math.cos(p), 0, Math.sin(p)], down: [0, -1, 0] }; };
+  {
+    // 10. voteAxes: right + mirror candidates, noise, a few sightings with only a wrong candidate
+    const n0 = norm([0.2, 0.9, 0.1]), t0 = (() => { const t = [0, 0, -1], d = dot(t, n0); return norm([t[0] - d * n0[0], t[1] - d * n0[1], t[2] - d * n0[2]]); })();
+    const sights = [];
+    const rax = () => norm([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]);
+    for (let k = 0; k < 33; k++) {
+      const good = { normal: rv(rax(), 2 * Math.abs(gauss()), n0), yAxis: null };
+      const R = rot(rax(), 2 * gauss() * RAD);
+      good.normal = mat3Vec(R, n0); good.yAxis = mat3Vec(R, t0);
+      const Rw = rot(norm(cross(n0, rax())), (35 + 40 * rnd()) * RAD);
+      const bad = { normal: mat3Vec(Rw, n0), yAxis: mat3Vec(Rw, t0) };
+      if (k >= 30) sights.push({ cands: [bad] });
+      else sights.push({ cands: k % 2 ? [good, bad] : [bad, good] });
+    }
+    const r = voteAxes(sights);
+    const en = a3(r.normal, n0), ey = a3(r.yAxis, t0), perp = Math.abs(dot(r.normal, r.yAxis));
+    check('10 voteAxes: 30 sightings with a right + a mirror candidate (2 deg noise), 3 wrong-only', 'normal/top edge within 2 deg, n >= 28, sd ~2 deg', `normal err ${f(en, 2)} deg, top-edge err ${f(ey, 2)} deg, n ${r.n}, heading sd ${f(r.headingSdDeg, 1)} deg`, '-', '< 2 deg, n >= 28, perp < 1e-9',
+      en < 2 && ey < 2 && r.n >= 28 && perp < 1e-9 && r.headingSdDeg < 4);
+    check('10b voteAxes: no sightings', 'null', String(voteAxes([])), '-', '-', voteAxes([]) === null);
+  }
+  {
+    // 11. vehicleFrame, flat marker (normal up), heading 30 deg, all four topEdge values
+    const H = heading(30), parts = []; let worst = 0, okHand = true;
+    for (const [topEdge, t] of [['forward', H.fwd], ['back', H.fwd.map((x) => -x)], ['left', H.right.map((x) => -x)], ['right', H.right]]) {
+      const fr = vehicleFrame({ normal: [0, 1, 0], yAxis: t }, { topEdge, up: 'gravity' });
+      const e = Math.max(maxAbs(fr.fwd, H.fwd), maxAbs(fr.right, H.right), maxAbs(fr.down, H.down));
+      const hand = maxAbs(cross(fr.fwd, fr.right), fr.down) < 1e-9 && Math.abs(Math.hypot(...fr.fwd) - 1) < 1e-9;
+      okHand = okHand && hand; worst = Math.max(worst, e); parts.push(`${topEdge}: ${e.toExponential(1)}`);
+    }
+    check('11 vehicleFrame: flat marker, heading 30 deg, topEdge forward/back/left/right', 'fwd, right, down as built; fwd x right = down', parts.join(', '), worst.toExponential(1), '< 1e-9', worst < 1e-9 && okHand);
+    // 12. handedness pin
+    const p0 = vehicleFrame({ normal: [0, 1, 0], yAxis: [0, 0, -1] }, { topEdge: 'forward' });
+    check('12 vehicleFrame pins handedness: fwd [0,0,-1], up [0,1,0] -> right [1,0,0], down [0,-1,0]', 'right [1,0,0]', `right ${vec(p0.right)}, down ${vec(p0.down)}`, '-', '1e-12', maxAbs(p0.right, [1, 0, 0]) < 1e-12 && maxAbs(p0.down, [0, -1, 0]) < 1e-12);
+    const pl = vehicleFrame({ normal: [0, 1, 0], yAxis: [-1, 0, 0] }, { topEdge: 'left' }), pr = vehicleFrame({ normal: [0, 1, 0], yAxis: [1, 0, 0] }, { topEdge: 'right' });
+    check('12b topEdge left (top edge -x) and right (top edge +x) both give fwd [0,0,-1]', 'fwd [0,0,-1]', `left ${vec(pl.fwd)}, right ${vec(pr.fwd)}`, '-', '1e-12', maxAbs(pl.fwd, [0, 0, -1]) < 1e-12 && maxAbs(pr.fwd, [0, 0, -1]) < 1e-12);
+  }
+  {
+    // 13. tilted INS marker under both up modes
+    const H = heading(30), up = [0, 1, 0];
+    const roll = { normal: rv(H.fwd, 20, up), yAxis: H.fwd };                // rolled 20 deg about the forward axis
+    const pitch = { normal: rv(H.right, 15, up), yAxis: rv(H.right, 15, H.fwd) }; // pitched 15 deg about the right axis
+    const g1 = vehicleFrame(roll, { up: 'gravity' }), m1 = vehicleFrame(roll, { up: 'marker' });
+    const g2 = vehicleFrame(pitch, { up: 'gravity' }), m2 = vehicleFrame(pitch, { up: 'marker' });
+    const eg1 = Math.max(maxAbs(g1.fwd, H.fwd), maxAbs(g1.right, H.right), maxAbs(g1.down, H.down)), eg2 = Math.max(maxAbs(g2.fwd, H.fwd), maxAbs(g2.right, H.right), maxAbs(g2.down, H.down));
+    const em1 = Math.max(maxAbs(m1.fwd, H.fwd), maxAbs(m1.down, roll.normal.map((x) => -x)), maxAbs(cross(m1.down, m1.fwd), m1.right));
+    const em2 = Math.max(maxAbs(m2.fwd, pitch.yAxis), maxAbs(m2.down, pitch.normal.map((x) => -x)), maxAbs(cross(m2.down, m2.fwd), m2.right));
+    const okTilt = Math.abs(g1.tiltDeg - 20) < 1e-6 && Math.abs(m1.tiltDeg - 20) < 1e-6 && Math.abs(g2.tiltDeg - 15) < 1e-6 && !g1.steep && !g2.steep;
+    check('13 vehicleFrame: marker rolled 20 / pitched 15 deg; gravity mode = level frame, marker mode follows the marker', 'tiltDeg 20 / 15; gravity frame = flat frame; marker down = -normal', `gravity err ${eg1.toExponential(1)} / ${eg2.toExponential(1)}, marker err ${em1.toExponential(1)} / ${em2.toExponential(1)}, tilt ${f(g1.tiltDeg, 2)} / ${f(g2.tiltDeg, 2)}`, '-', '< 1e-9', Math.max(eg1, eg2, em1, em2) < 1e-9 && okTilt);
+    // 14. steep marker (sticker on a wall, top edge up): gravity falls back to marker up
+    const st = vehicleFrame({ normal: [0, 0, 1], yAxis: [0, 1, 0] }, { topEdge: 'forward', up: 'gravity' });
+    const ok14 = st.steep === true && st.up === 'marker' && maxAbs(st.fwd, [0, 1, 0]) < 1e-12 && maxAbs(st.down, [0, 0, -1]) < 1e-12 && maxAbs(st.right, [1, 0, 0]) < 1e-12 && Math.abs(st.tiltDeg - 90) < 1e-6;
+    check('14 vehicleFrame: steep marker (wall, top edge up), gravity mode -> falls back to marker up', 'steep true, fwd [0,1,0], down [0,0,-1], right [1,0,0]', `steep ${st.steep}, up ${st.up}, fwd ${vec(st.fwd)}, down ${vec(st.down)}, right ${vec(st.right)}`, '-', '1e-12', ok14);
+  }
+  {
+    // 15. toVehicle: INS heading 30 deg, GPS 1 m ahead, 0.5 m right, 0.8 m above
+    const H = heading(30), ins = [1, 2, 3];
+    const gps = ins.map((v, i) => v + 1 * H.fwd[i] + 0.5 * H.right[i] + 0.8 * 1 * (i === 1 ? 1 : 0));
+    const fr = vehicleFrame({ normal: [0, 1, 0], yAxis: H.fwd }, { topEdge: 'forward' });
+    const r = toVehicle(fr, ins, gps), e = maxAbs(r, [1, 0.5, -0.8]);
+    check('15 toVehicle: heading 30 deg, GPS 1 m ahead, 0.5 m right, 0.8 m above', '[1, 0.5, -0.8]', vec(r, 6), e.toExponential(1), '< 1e-9', e < 1e-9);
+  }
+  {
+    // 16. unprojectDepth round trip against projecting a known world point
+    const K = { fx: 1043.7, fy: 987.2, cx: 655.3, cy: 471.9, w: 1280, h: 960 }, P = projectionFromIntrinsics(K);
+    const R = rot([0.2, 1, 0.1], 30 * RAD), camToWorld = [R[0], R[3], R[6], 0, R[1], R[4], R[7], 0, R[2], R[5], R[8], 0, 1, 2, 3, 1];
+    const inv = S3.invert(camToWorld); let worst = 0;
+    for (let n = 0; n < 40; n++) {
+      const pw = [1 + (rnd() - 0.5) * 3, 2 + (rnd() - 0.5) * 2, 3 - 0.4 - rnd() * 3];
+      const pc = S3.transformPoint(inv, pw), clip = S3.transformPoint(P, pc);
+      if (!(pc[2] < -0.1)) continue;
+      const x = (clip[0] / clip[3] + 1) / 2, y = (1 - clip[1] / clip[3]) / 2;
+      worst = Math.max(worst, Math.hypot(...sub(unprojectDepth(P, camToWorld, x, y, -pc[2]), pw)));
+    }
+    check('16 unprojectDepth: project 40 world points, unproject with their depth', 'same points', `worst ${worst.toExponential(1)} m`, worst.toExponential(1), '< 1e-6 m', worst < 1e-6);
+  }
+  {
+    // 17. mat4 helpers
+    const M = S3.lookAt([1, 2, 3], [0, 0.5, -1], [0, 1, 0]), I = S3.multiply(M, S3.invert(M));
+    const eI = Math.max(...I.map((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0))));
+    const tp = S3.transformPoint(M, [0, 0.5, -1]), d = Math.hypot(1, 1.5, 4);
+    const sp = S3.projectToScreen(S3.multiply(S3.perspective(1, 2, 0.1, 50), M), [0, 0.5, -1], 800, 400);
+    check('17 mat4: lookAt puts the target at (0,0,-dist); M*inverse(M) = I; target at screen centre', 'target [0,0,-4.53], I, [400,200]', `target ${vec(tp.slice(0, 3))}, I err ${eI.toExponential(1)}, screen ${vec(sp, 3)}`, '-', '< 1e-9',
+      Math.abs(tp[0]) < 1e-9 && Math.abs(tp[1]) < 1e-9 && Math.abs(tp[2] + d) < 1e-9 && eI < 1e-9 && Math.hypot(sp[0] - 400, sp[1] - 200) < 1e-6);
+  }
+  {
+    // 18. voxel cloud
+    const c = new VoxelCloud({ voxelM: 0.02, maxVoxels: 2 });
+    c.add([0.005, 0.005, 0.005], [100, 0, 0]); c.add([0.015, 0.015, 0.015], [200, 0, 0]); c.add([0.5, 0, 0], [0, 50, 0]); c.add([-0.5, 0, 0], [0, 0, 0]);
+    const o = c.build(0, true);
+    const ok = c.size === 2 && o.count === 2 && Math.abs(o.pos[0] - 0.01) < 1e-6 && o.col[0] === 150 && Math.abs(o.pos[3] - 0.5) < 1e-6 && c.build(100) === null;
+    check('18 VoxelCloud: 2 points in one 2 cm voxel average; cap stops new voxels; no rebuild if unchanged', '2 voxels, mean [0.01..], colour 150', `${c.size} voxels, pos0 ${vec(Array.from(o.pos.slice(0, 3)), 4)}, col0 ${o.col[0]}`, '-', '-', ok);
   }
 
   // ---------- 7/8 need OpenCV ----------

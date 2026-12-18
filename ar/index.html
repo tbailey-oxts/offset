@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Offset AR markers (test)</title>
-<link rel="stylesheet" href="ar.css?v=0.4">
+<link rel="stylesheet" href="ar.css?v=0.5">
 </head>
 <body>
 <!-- One root: the normal page before AR, and the layer drawn over the camera during AR (WebXR DOM overlay). -->
@@ -18,6 +18,12 @@
     <div class="set">
       <label>Black square size <input id="markerMm" type="number" inputmode="decimal" min="5" max="500" step="0.5"> mm</label>
       <label>Cube edge <input id="edgeMm" type="number" inputmode="decimal" min="0" max="500" step="0.5"> mm</label>
+      <label>INS marker top edge points
+        <select id="topEdge" class="sel"><option value="forward">Forward</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option></select></label>
+      <label>Up from
+        <select id="upFrom" class="sel"><option value="gravity">Gravity (vehicle parked level)</option><option value="marker">INS marker tilt</option></select></label>
+      <p class="hint">ID 0 = INS (origin; its sticker lies flat, top edge toward the vehicle front), 1 = GPS1, 2 = GPS2, 3 = misplaced car keys.
+        Results are in vehicle axes from INS: X forward, Y right, Z down.</p>
       <p class="hint">Measure the black square with a ruler: every distance scales with it (5% off = 5% off).
         Markers count only within 20 widths of the phone (1 m for 50 mm); further away they show grey.
         Set the cube edge to measure to each cube's centre (seen from any face); 0 measures to the marker face itself.</p>
@@ -25,6 +31,7 @@
         press <b>Flip image</b> and Clear.</p>
       <p class="hint">No markers? <a href="markers-sheet.pdf" target="_blank">Printable test sheet (PDF)</a>: 4 markers each at 50, 40 and 20 mm with known spacings. Print at Actual size and check its 100 mm bar.</p>
     </div>
+    <p class="hint">Every AR session has its own coordinate frame, so Start AR always begins a new scan (Save a scan first if you want to keep it).</p>
     <button id="start" class="big" disabled>Loading…</button>
     <p id="status" class="status"></p>
     <details>
@@ -34,7 +41,7 @@
       <label>Lens field of view across <input id="fov" type="number" value="65" min="20" max="120"> °</label>
       <div id="photoOut"></div>
     </details>
-    <p class="ver">AR test 0.4 · <a href="../">Offset</a></p>
+    <p class="ver">AR test 0.5 · <a href="../">Offset</a></p>
   </section>
 
   <section id="live" hidden>
@@ -44,22 +51,43 @@
     </div>
     <canvas id="peek" hidden></canvas>
     <div id="panel">
-      <p id="hintLive">Point the camera at a marker. Tap an ID to make it the origin.</p>
-      <table id="list"><thead><tr><th>ID</th><th>seen</th><th>±mm</th><th id="relHead">from origin (mm)</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="hintLive">Point the camera at a marker.</p>
+      <p id="warnLive" class="warn" hidden></p>
+      <table id="list" class="vt"><thead><tr><th rowspan="2">Marker</th><th rowspan="2">seen</th><th rowspan="2">±mm</th><th colspan="3" class="grp">X fwd · Y right · Z down (mm), from INS</th><th rowspan="2"></th></tr><tr><th>X</th><th>Y</th><th>Z</th></tr></thead><tbody></tbody></table>
       <div class="row">
         <button id="flip" class="sec" title="If the outlines appear mirrored above/below the markers, the image is upside down">Flip image</button>
         <button id="pause" class="sec">Pause</button>
         <button id="save" class="sec">Save</button>
         <button id="clearAll" class="sec">Clear</button>
-        <button id="exit" class="sec">Exit</button>
+        <button id="exit" class="sec">Stop</button>
       </div>
       <div class="row">
+        <button id="cloudBtn" class="sec">3D points</button>
         <button id="peekBtn" class="sec">Camera view</button>
         <button id="snap" class="sec">Save frame</button>
       </div>
     </div>
   </section>
+
+  <section id="viewer" hidden>
+    <canvas id="vgl"></canvas>
+    <canvas id="vlabels"></canvas>
+    <div id="vbar"><span id="vinfo"></span></div>
+    <div id="vpanel" class="panel">
+      <p id="warnView" class="warn" hidden></p>
+      <table id="list2" class="vt"><thead><tr><th rowspan="2">Marker</th><th rowspan="2">seen</th><th rowspan="2">±mm</th><th colspan="3" class="grp">X fwd · Y right · Z down (mm), from INS</th><th rowspan="2"></th></tr><tr><th>X</th><th>Y</th><th>Z</th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <label class="inl">INS top edge <select id="topEdge2" class="sel"><option value="forward">Forward</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option></select></label>
+        <label class="inl">Up from <select id="upFrom2" class="sel"><option value="gravity">Gravity</option><option value="marker">INS tilt</option></select></label>
+      </div>
+      <div class="row">
+        <button id="vsave" class="sec">Save</button>
+        <button id="vreset" class="sec">Reset view</button>
+        <button id="vnew" class="sec">New scan</button>
+      </div>
+    </div>
+  </section>
 </div>
-<script type="module" src="app.js?v=0.4"></script>
+<script type="module" src="app.js?v=0.5"></script>
 </body>
 </html>
