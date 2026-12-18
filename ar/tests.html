@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>AR marker tests</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:16px;background:#fff;color:#111}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;font-variant-numeric:tabular-nums}
+.PASS{color:#0a7d2c;font-weight:bold}.FAIL{color:#c00;font-weight:bold}.INFO{color:#666;font-weight:bold}
+#summary{margin:12px 0;font-weight:bold}
+</style></head><body>
+<h2>AR marker maths + ArUco detection tests</h2>
+<div id="summary">running...</div>
+<table><thead><tr><th>Case</th><th>Expected</th><th>Got</th><th>Error</th><th>Tolerance</th><th>Extra</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+const v = Date.now();
+const A = await import(`./arpose.js?v=${v}`);
+const { intrinsicsFromProjection, projectionFromIntrinsics, project, markerCorners, mat3Vec, markerToWorld, cubeCentre, summarise, relative } = A;
+const { loadCv, Detector } = await import(`./detect.js?v=${v}`);
+
+const results = [];
+const f = (x, d = 1) => x.toFixed(d);
+const vec = (a, d = 3) => '[' + a.map((x) => x.toFixed(d)).join(', ') + ']';
+const RAD = Math.PI / 180;
+function add(row) {
+  results.push(row);
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${row.name}</td><td>${row.expected}</td><td>${row.got}</td><td>${row.errText}</td><td>${row.tol}</td><td>${row.extra || ''}</td><td class="${row.status}">${row.status}</td>`;
+  document.getElementById('rows').appendChild(tr);
+}
+const check = (name, expected, got, errText, tol, ok, extra) => add({ name, expected, got, errText, tol, extra, status: ok ? 'PASS' : 'FAIL' });
+
+// ---- small linear algebra (row-major 3x3) ----
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const n = Math.hypot(...a); return a.map((x) => x / n); };
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const mul3 = (X, Y) => { const o = new Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[3 * i + j] = X[3 * i] * Y[j] + X[3 * i + 1] * Y[3 + j] + X[3 * i + 2] * Y[6 + j]; return o; };
+const tr3 = (X) => [X[0], X[3], X[6], X[1], X[4], X[7], X[2], X[5], X[8]];
+const col = (X, j) => [X[j], X[3 + j], X[6 + j]];
+function rot(axis, a) { // Rodrigues
+  const [x, y, z] = norm(axis), c = Math.cos(a), s = Math.sin(a), k = 1 - c;
+  return [c + x * x * k, x * y * k - z * s, x * z * k + y * s, y * x * k + z * s, c + y * y * k, y * z * k - x * s, z * x * k - y * s, z * y * k + x * s, c + z * z * k];
+}
+const RBASE = [1, 0, 0, 0, -1, 0, 0, 0, -1]; // marker upright, facing the camera square-on (OpenCV axes)
+let seed = 12345;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+
+try {
+  // ---------- 1. intrinsics round trip ----------
+  {
+    const K = { fx: 1043.7, fy: 987.2, cx: 655.3, cy: 471.9, w: 1280, h: 960 };
+    const P = projectionFromIntrinsics(K);
+    const K2 = intrinsicsFromProjection(P, K.w, K.h);
+    const e = ['fx', 'fy', 'cx', 'cy'].map((k) => Math.abs(K[k] - K2[k]));
+    check('1 intrinsics <-> projection round trip', ['fx', 'fy', 'cx', 'cy'].map((k) => K[k]).join(', '), ['fx', 'fy', 'cx', 'cy'].map((k) => K2[k].toFixed(6)).join(', '),
+      e.map((x) => x.toExponential(1)).join(', '), '< 1e-9', Math.max(...e) < 1e-9);
+  }
+
+  // ---------- 2. projection consistency (image flip convention) ----------
+  {
+    const K = { fx: 1043.7, fy: 987.2, cx: 655.3, cy: 471.9, w: 1280, h: 960 };
+    const P = projectionFromIntrinsics(K);
+    let worst = 0, sample = '';
+    for (let n = 0; n < 50; n++) {
+      const p = [(rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.6, 0.3 + rnd() * 2];
+      const x = [p[0], -p[1], -p[2]]; // WebXR camera axes
+      const clip = [0, 1, 2, 3].map((i) => P[i] * x[0] + P[4 + i] * x[1] + P[8 + i] * x[2] + P[12 + i]);
+      const xn = clip[0] / clip[3], yn = clip[1] / clip[3];
+      const u = (xn + 1) * K.w / 2, vTop = K.h - (yn + 1) * K.h / 2;
+      const q = project(K, p);
+      const e = Math.hypot(q[0] - u, q[1] - vTop);
+      if (e > worst) { worst = e; sample = `project ${vec(q, 3)} vs NDC ${vec([u, vTop], 3)}`; }
+    }
+    check('2 project() == WebXR projection + flip (50 points)', 'equal', sample, f(worst, 9) + ' px', '< 1e-6 px', worst < 1e-6);
+  }
+
+  // ---------- 3. markerToWorld ----------
+  {
+    const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const Rb = [-1, 0, 0, 0, 1, 0, 0, 0, -1]; // 180 deg about y
+    const w = markerToWorld(Rb, [0, 0, 1], I);
+    const eC = Math.hypot(...sub(w.centre, [0, 0, -1])), eN = Math.hypot(...sub(w.axes[2], [0, 0, 1]));
+    check('3a markerToWorld identity camera', 'centre [0,0,-1], normal [0,0,1]', `centre ${vec(w.centre)}, normal ${vec(w.axes[2])}`, `${f(eC * 1000, 6)} mm, ${eN.toExponential(1)}`, '< 1e-9', eC < 1e-9 && eN < 1e-9);
+    // camera at (1,2,3) rotated 90 deg about y (looks along world -x); column-major
+    const M = [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 2, 3, 1];
+    const w2 = markerToWorld(Rb, [0, 0, 1], M);
+    const eC2 = Math.hypot(...sub(w2.centre, [0, 2, 3])), eN2 = Math.hypot(...sub(w2.axes[2], [1, 0, 0]));
+    check('3b markerToWorld rotated+translated camera', 'centre [0,2,3], normal [1,0,0]', `centre ${vec(w2.centre)}, normal ${vec(w2.axes[2])}`, `${f(eC2 * 1000, 6)} mm, ${eN2.toExponential(1)}`, '< 1e-9', eC2 < 1e-9 && eN2 < 1e-9);
+  }
+
+  // ---------- 4. cubeCentre ----------
+  {
+    const pose = { centre: [1, 2, 3], axes: [[1, 0, 0], [0, 1, 0], [0, 0.6, 0.8]] };
+    const c = cubeCentre(pose, 0.04), exp = [1, 2 - 0.6 * 0.02, 3 - 0.8 * 0.02], c0 = cubeCentre(pose, 0);
+    const e = Math.hypot(...sub(c, exp)), e0 = Math.hypot(...sub(c0, pose.centre));
+    check('4 cubeCentre = face centre - normal*edge/2', vec(exp, 4) + ' (edge 0 -> face centre)', vec(c, 4), e.toExponential(1) + ', ' + e0.toExponential(1), '< 1e-12', e < 1e-12 && e0 < 1e-12);
+  }
+
+  // ---------- 5. summarise ----------
+  {
+    const s0 = summarise([[1, 1, 1], [2, 2, 2], [3, 3, 3], [4, 4, 4], [100, 100, 100]]);
+    const ok0 = Math.abs(s0.pos[0] - 3) < 1e-12 && Math.abs(s0.sd[0] - 1.4826) < 1e-9 && s0.n === 5;
+    check('5a summarise exact (1,2,3,4,100)', 'median 3, sd 1.4826', `median ${s0.pos[0]}, sd ${f(s0.sd[0], 4)}`, '-', '1e-9', ok0);
+    const pts = [];
+    for (let i = 0; i < 40; i++) pts.push([1 + 0.01 * gauss(), -2 + 0.01 * gauss(), 0.5 + 0.01 * gauss()]);
+    const clean = summarise(pts);
+    pts.push([50, -30, 20], [-40, 60, 9], [30, 30, -30], [8, 8, 8], [-9, -9, -9]);
+    const s = summarise(pts);
+    const shift = Math.hypot(...sub(s.pos, clean.pos)), dev = Math.hypot(...sub(s.pos, [1, -2, 0.5]));
+    check('5b summarise with 5 wild outliers in 45', 'median ~ [1,-2,0.5], sd ~ 0.01', `median ${vec(s.pos, 4)}, sd ${vec(s.sd, 4)}`, `shift ${f(shift * 1000, 2)} mm, from truth ${f(dev * 1000, 2)} mm`,
+      'shift < 5 mm, sd < 0.03', shift < 0.005 && dev < 0.01 && Math.max(...s.sd) < 0.03, `clean sd ${vec(clean.sd, 4)}`);
+  }
+
+  // ---------- 6. relative ----------
+  {
+    const r = relative([1, 1, 1], [4, 13, 5]);
+    const ok = Math.abs(r.level - 5) < 1e-12 && Math.abs(r.up - 12) < 1e-12 && Math.abs(r.total - 13) < 1e-12;
+    check('6 relative level/up/total', 'level 5, up 12, total 13', `level ${r.level}, up ${r.up}, total ${r.total}`, '-', '1e-12', ok);
+  }
+
+  // ---------- 7/8 need OpenCV ----------
+  const t0 = performance.now();
+  const cv = await loadCv('./lib/opencv.js');
+  add({ name: 'OpenCV loaded', expected: '-', got: `${f(performance.now() - t0, 0)} ms`, errText: '-', tol: '-', extra: cv.version || '', status: 'INFO' });
+  const det = new Detector(cv, 'DICT_4X4_50');
+
+  // probe how to make a marker image
+  let genUsed = null;
+  function genMarker(id, S) {
+    const tries = [
+      ['dict.generateImageMarker(id,S,img,1)', (d, img) => d.generateImageMarker(id, S, img, 1)],
+      ['cv.generateImageMarker(dict,id,S,img,1)', (d, img) => cv.generateImageMarker(d, id, S, img, 1)],
+      ['cv.aruco_generateImageMarker(dict,id,S,img,1)', (d, img) => cv.aruco_generateImageMarker(d, id, S, img, 1)],
+      ['cv.drawMarker(dict,id,S,img,1)', (d, img) => cv.drawMarker(d, id, S, img, 1)],
+      ['cv.aruco_drawMarker(dict,id,S,img,1)', (d, img) => cv.aruco_drawMarker(d, id, S, img, 1)],
+      ['dict.drawMarker(id,S,img,1)', (d, img) => d.drawMarker(id, S, img, 1)],
+    ];
+    const list = genUsed ? tries.filter((t) => t[0] === genUsed) : tries;
+    const log = [];
+    for (const [nm, fn] of list) {
+      const d = cv.getPredefinedDictionary(cv.DICT_4X4_50);
+      const img = new cv.Mat();
+      try {
+        fn(d, img);
+        if (img.rows === S && img.cols === S) { if (!genUsed) genUsed = nm; d.delete(); return { img, log }; }
+        log.push(`${nm}: bad size ${img.rows}x${img.cols}`);
+      } catch (e) { log.push(`${nm}: ${String(e && e.message || e).slice(0, 60)}`); }
+      img.delete(); try { d.delete(); } catch { /* */ }
+    }
+    throw new Error('no generateImageMarker binding worked: ' + log.join(' | '));
+  }
+  { const p = genMarker(2, 60); p.img.delete(); add({ name: 'probe: marker image generator', expected: '-', got: genUsed, errText: '-', tol: '-', extra: 'first signature that worked', status: 'INFO' }); }
+
+  const W = 1280, H = 960, K = { fx: 1000, fy: 1000, cx: 640, cy: 480, w: W, h: H }, SIZE = 0.05;
+
+  // Render a marker with OpenCV-axes pose (R row-major marker->camera, t) into a white W x H gray image (caller deletes).
+  function render(id, R, t, { blur = 0, noise = 0 } = {}) {
+    const dist = Math.hypot(...t);
+    const bit = Math.max(4, Math.ceil((K.fx * SIZE / dist) / 6));
+    const S = 6 * bit, Q = Math.round(S / 3);
+    const { img } = genMarker(id, S);
+    const padded = new cv.Mat();
+    cv.copyMakeBorder(img, padded, Q, Q, Q, Q, cv.BORDER_CONSTANT, new cv.Scalar(255));
+    const a = Q - 0.5, b = Q + S - 0.5; // outer corners of the black square, pixel-centre coordinates
+    const src = cv.matFromArray(4, 1, cv.CV_32FC2, [a, a, b, a, b, b, a, b]);
+    const dstPts = markerCorners(SIZE).map((p) => project(K, mat3Vec(R, p).map((x, i) => x + t[i]))).flat();
+    const dst = cv.matFromArray(4, 1, cv.CV_32FC2, dstPts);
+    const M = cv.getPerspectiveTransform(src, dst);
+    const out = new cv.Mat();
+    cv.warpPerspective(padded, out, M, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(255));
+    if (blur) cv.GaussianBlur(out, out, new cv.Size(5, 5), blur);
+    if (noise) { const d = out.data; for (let i = 0; i < d.length; i++) d[i] = Math.max(0, Math.min(255, d[i] + noise * gauss())); }
+    [img, padded, src, dst, M].forEach((m) => m.delete());
+    return { out, S };
+  }
+  const poseR = (tilt, axisDeg, roll) => mul3(mul3(rot([Math.cos(axisDeg * RAD), Math.sin(axisDeg * RAD), 0], tilt * RAD), rot([0, 0, 1], roll * RAD)), RBASE);
+  const angDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) / RAD;
+
+  // ---------- 7. synthetic detection ----------
+  const cases = [
+    { name: 'id 2, 0.30 m, tilt 5', id: 2, t: [0, 0, 0.3], tilt: 5, axis: 30, roll: 10 },
+    { name: 'id 17, 0.60 m, tilt 30', id: 17, t: [0.06, -0.04, 0.6], tilt: 30, axis: 20, roll: 15 },
+    { name: 'id 2, 1.00 m, tilt 45', id: 2, t: [-0.12, 0.08, 1.0], tilt: 45, axis: 100, roll: -40 },
+    { name: 'id 17, 1.50 m, tilt 25', id: 17, t: [0.15, 0.1, 1.5], tilt: 25, axis: 60, roll: 5 },
+    { name: 'id 5, 0.80 m, tilt 50', id: 5, t: [0, -0.05, 0.8], tilt: 50, axis: 0, roll: 90 },
+    { name: 'id 30, 1.00 m, tilt 20, blur+noise', id: 30, t: [0.05, 0.05, 1.0], tilt: 20, axis: 45, roll: 30, blur: 0.9, noise: 4 },
+  ];
+  let flipCase = null;
+  for (const c of cases) {
+    const R = poseR(c.tilt, c.axis, c.roll);
+    const { out, S } = render(c.id, R, c.t, c);
+    const res = det.detectGray(out, K, SIZE);
+    const dist = Math.hypot(...c.t), nTrue = col(R, 2);
+    const exp = `id ${c.id}, t ${vec(c.t.map((x) => x * 1000), 0)} mm`;
+    const tol = '< 2% dist, < 3 deg, < 1 px';
+    if (res.length !== 1 || res[0].id !== c.id) {
+      check('7 ' + c.name, exp, `detected ids: [${res.map((r) => r.id)}]`, '-', tol, false, `marker image ${S}px`);
+    } else {
+      const r = res[0];
+      const et = Math.hypot(...sub(r.t, c.t)), pct = et / dist * 100, ang = angDeg(col(r.R, 2), nTrue);
+      check('7 ' + c.name, exp, `id ${r.id}, t ${vec(r.t.map((x) => x * 1000), 1)} mm`, `${f(et * 1000, 2)} mm (${f(pct, 2)}%), normal ${f(ang, 2)} deg, reproj ${f(r.reprojPx, 3)} px`, tol,
+        pct < 2 && ang < 3 && r.reprojPx < 1, `side ${f(r.sidePx, 0)} px, facing ${f(r.facing, 2)}, marker image ${S}px`);
+    }
+    if (c.name.startsWith('id 17, 0.60')) {
+      flipCase = { c, R, res0: res[0], gray: out };
+    } else out.delete();
+  }
+  // near face-on sweep (report only): IPPE is degenerate when the marker is exactly square-on
+  {
+    const parts = [];
+    for (const tilt of [0, 0.5, 1, 2, 5]) {
+      const R = poseR(tilt, 30, 0), t = [0, 0, 0.3];
+      const { out } = render(2, R, t);
+      const res = det.detectGray(out, K, SIZE);
+      out.delete();
+      parts.push(res.length ? `${tilt} deg: normal err ${f(angDeg(col(res[0].R, 2), col(R, 2)), 1)} deg, reproj ${f(res[0].reprojPx, 1)} px` : `${tilt} deg: not detected`);
+    }
+    add({ name: '7 info: near face-on sweep (0.30 m)', expected: 'normal err ~0, reproj < 1 px', got: parts.join('<br>'), errText: '-', tol: 'report only', status: 'INFO' });
+  }
+  // flipY path on RGBA
+  if (flipCase) {
+    const { c, R, res0, gray } = flipCase;
+    const rgba = new cv.Mat();
+    cv.cvtColor(gray, rgba, cv.COLOR_GRAY2RGBA);
+    cv.flip(rgba, rgba, 0); // rows bottom-up like WebGL readPixels
+    const res = det.detect(rgba.data, W, H, K, SIZE, { flipY: true });
+    const exp = `same pose as unflipped: ${res0 ? vec(res0.t.map((x) => x * 1000), 1) : 'n/a'} mm`;
+    if (res.length !== 1 || !res0) check('7 detect() RGBA + flipY=true', exp, `detected ids: [${res.map((r) => r.id)}]`, '-', '< 1e-6 m', false);
+    else {
+      const r = res[0], et = Math.hypot(...sub(r.t, res0.t)), ang = angDeg(col(r.R, 2), col(res0.R, 2)), eTrue = Math.hypot(...sub(r.t, c.t));
+      check('7 detect() RGBA + flipY=true', exp, `id ${r.id}, t ${vec(r.t.map((x) => x * 1000), 1)} mm`, `vs unflipped ${et.toExponential(1)} m, ${ang.toExponential(1)} deg; vs truth ${f(eTrue * 1000, 2)} mm`, '< 1e-6 m, < 2% dist',
+        r.id === c.id && et < 1e-6 && eTrue / Math.hypot(...c.t) < 0.02);
+    }
+    // negative control: without flipY the same data must not give the same pose
+    const resNo = det.detect(rgba.data, W, H, K, SIZE, { flipY: false });
+    add({ name: '7 control: flipped data, flipY=false', expected: 'not the same pose (or not found)', got: resNo.length ? `ids [${resNo.map((r) => r.id)}], t ${vec(resNo[0].t.map((x) => x * 1000), 0)} mm` : 'nothing detected', errText: '-', tol: '-', status: 'INFO' });
+    rgba.delete(); gray.delete();
+  }
+
+  // ---------- 8. end to end, two views ----------
+  {
+    const lookAt = (C, target, up) => {
+      const zc = norm(sub(C, target)), xc = norm(cross(up, zc)), yc = cross(zc, xc);
+      const Rc = [xc[0], yc[0], zc[0], xc[1], yc[1], zc[1], xc[2], yc[2], zc[2]]; // columns = camera axes in world
+      const M = [...xc, 0, ...yc, 0, ...zc, 0, ...C, 1]; // column-major camToWorld
+      return { Rc, M };
+    };
+    const D = 0.8;
+    const Pa = [0, 0, -1], RmA = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const dirAB = norm([0.6, 0.25, -0.75]), Pb = Pa.map((x, i) => x + dirAB[i] * D);
+    const RmB = rot([0, 1, 0], 30 * RAD), nB = col(RmB, 2);
+    const markers = [
+      { id: 3, P: Pa, Rm: RmA, cam: lookAt([0.05, 0.03, 0.2], [Pa[0] + 0.04, Pa[1] + 0.03, Pa[2]], [0.05, 1, 0]) },
+      { id: 4, P: Pb, Rm: RmB, cam: lookAt([Pb[0] + 0.1 + nB[0] * 0.9, Pb[1] + 0.05 + nB[1] * 0.9, Pb[2] + nB[2] * 0.9], [Pb[0] - 0.03, Pb[1] + 0.02, Pb[2]], [-0.05, 1, 0]) },
+    ];
+    const centres = [], lines = [];
+    let ok = true;
+    for (const m of markers) {
+      const RcT = tr3(m.cam.Rc), Cpos = m.cam.M.slice(12, 15);
+      const Rxr = mul3(RcT, m.Rm), txr = mat3Vec(RcT, sub(m.P, Cpos));
+      const Rcv = mul3([1, 0, 0, 0, -1, 0, 0, 0, -1], Rxr), tcv = [txr[0], -txr[1], -txr[2]];
+      const { out } = render(m.id, Rcv, tcv);
+      const res = det.detectGray(out, K, SIZE);
+      out.delete();
+      if (res.length !== 1 || res[0].id !== m.id) { ok = false; lines.push(`id ${m.id}: detected [${res.map((r) => r.id)}], true cam-z ${f(tcv[2], 2)}`); centres.push(null); continue; }
+      const c = cubeCentre(markerToWorld(res[0].R, res[0].t, m.cam.M), 0);
+      centres.push(c);
+      lines.push(`id ${m.id}: dist ${f(Math.hypot(...tcv), 2)} m, world err ${f(Math.hypot(...sub(c, m.P)) * 1000, 1)} mm`);
+    }
+    if (centres.every(Boolean)) {
+      const rel = relative(centres[0], centres[1]);
+      const err = Math.abs(rel.total - D), pct = err / D * 100;
+      check('8 end-to-end: two views, 0.8 m apart', `total ${f(D * 1000, 1)} mm`, `total ${f(rel.total * 1000, 1)} mm (level ${f(rel.level * 1000, 0)}, up ${f(rel.up * 1000, 0)})`, `${f(err * 1000, 1)} mm (${f(pct, 2)}%)`, '< 1.5%', ok && pct < 1.5, lines.join('; '));
+    } else check('8 end-to-end: two views, 0.8 m apart', `total ${f(D * 1000, 1)} mm`, 'a marker was not detected', '-', '< 1.5%', false, lines.join('; '));
+  }
+  det.mats && (det.mats.rgba.delete(), det.mats.gray.delete());
+} catch (e) {
+  add({ name: 'EXCEPTION', expected: '-', got: String(e && e.stack || e).replace(/</g, '&lt;'), errText: '-', tol: '-', status: 'FAIL' });
+}
+
+const pass = results.filter((r) => r.status === 'PASS').length, fail = results.filter((r) => r.status === 'FAIL').length;
+document.getElementById('summary').textContent = `${pass} PASS, ${fail} FAIL`;
+window.__results = results; window.__done = true;
+</script></body></html>

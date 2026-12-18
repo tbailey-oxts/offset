@@ -1,0 +1,39 @@
+:root { --bg: #f4f1ec; --text: #1d1b19; --muted: #6b665f; --accent: #c8102e; --panel: rgba(255, 255, 255, 0.88); }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#ui { min-height: 100vh; }
+/* During AR the page background must be see-through so the camera shows. */
+body.ar, body.ar #ui { background: transparent; }
+#marks { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; display: none; }
+body.ar #marks { display: block; }
+#home { max-width: 560px; margin: 0 auto; padding: 20px 18px 40px; }
+h1 { font-size: 1.5rem; margin: 0.2em 0 0.4em; }
+.tag { font-size: 0.7rem; vertical-align: middle; background: var(--accent); color: #fff; border-radius: 6px; padding: 2px 6px; }
+.set { background: #fff; border-radius: 12px; padding: 12px 14px; margin: 14px 0; }
+label { display: block; margin: 6px 0; }
+input[type=number] { width: 6em; font: inherit; padding: 4px 6px; border: 1px solid #bbb; border-radius: 6px; }
+.hint { color: var(--muted); font-size: 0.9rem; margin: 6px 0; }
+button { font: inherit; border: 0; border-radius: 12px; padding: 10px 14px; cursor: pointer; }
+button.big { display: block; width: 100%; background: var(--accent); color: #fff; font-weight: 700; font-size: 1.15rem; padding: 16px; }
+button:disabled { opacity: 0.55; }
+button.sec { background: #fff; color: var(--text); border: 1px solid #ccc; }
+.status { color: var(--accent); min-height: 1.4em; }
+.ver { color: var(--muted); font-size: 0.85rem; margin-top: 24px; }
+details { margin-top: 18px; }
+#photoOut canvas { max-width: 100%; margin-top: 8px; border-radius: 8px; }
+#photoOut pre { white-space: pre-wrap; font-size: 0.85rem; }
+
+#live { position: fixed; inset: 0; pointer-events: none; }
+#bar { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 8px; }
+#bar span { background: var(--panel); border-radius: 10px; padding: 4px 10px; font-size: 0.85rem; }
+#track.bad { background: var(--accent); color: #fff; }
+#panel { position: absolute; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); background: var(--panel); border-radius: 14px; padding: 10px 12px; pointer-events: auto; max-height: 46vh; overflow: auto; }
+#hintLive { margin: 0 0 6px; font-size: 0.9rem; color: var(--muted); }
+#list { width: 100%; border-collapse: collapse; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+#list th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.8rem; padding: 2px 4px; }
+#list td { padding: 6px 4px; border-top: 1px solid #ddd; }
+#list tr.origin td { font-weight: 700; }
+#list tr.recent td:first-child { color: var(--accent); }
+#list td button { padding: 2px 8px; font-size: 0.8rem; }
+.row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.row button { flex: 1; padding: 8px; }

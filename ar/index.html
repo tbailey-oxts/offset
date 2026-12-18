@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Offset AR markers (test)</title>
+<link rel="stylesheet" href="ar.css?v=0.1">
+</head>
+<body>
+<!-- One root: the normal page before AR, and the layer drawn over the camera during AR (WebXR DOM overlay). -->
+<div id="ui">
+  <canvas id="marks"></canvas>
+
+  <section id="home">
+    <h1>Marker measuring <span class="tag">test</span></h1>
+    <p>Finds ArUco markers (4×4) with the camera while ARCore tracks the phone, so markers that are never in view
+      together can still be measured against each other. Walk slowly round each cube until its count goes up.</p>
+    <div class="set">
+      <label>Black square size <input id="markerMm" type="number" inputmode="decimal" min="5" max="500" step="0.5"> mm</label>
+      <label>Cube edge <input id="edgeMm" type="number" inputmode="decimal" min="0" max="500" step="0.5"> mm</label>
+      <p class="hint">Measure the black square with a ruler: every distance scales with it (5% off = 5% off).
+        Cube edge 0 measures to the centre of each marker face (best for now); with the edge set, to the cube centre.</p>
+      <p class="hint">In AR, each outline should sit right on its marker. If it appears mirrored above or below it,
+        press <b>Flip image</b> and Clear.</p>
+    </div>
+    <button id="start" class="big" disabled>Loading…</button>
+    <p id="status" class="status"></p>
+    <details>
+      <summary>No AR here? Try a photo</summary>
+      <p class="hint">Checks detection only (no tracking, guessed lens), e.g. on a PC.</p>
+      <label>Photo <input id="photo" type="file" accept="image/*"></label>
+      <label>Lens field of view across <input id="fov" type="number" value="65" min="20" max="120"> °</label>
+      <div id="photoOut"></div>
+    </details>
+    <p class="ver">AR test 0.1 · <a href="../">Offset</a></p>
+  </section>
+
+  <section id="live" hidden>
+    <div id="bar">
+      <span id="track"></span>
+      <span id="rate"></span>
+    </div>
+    <div id="panel">
+      <p id="hintLive">Point the camera at a marker. Tap an ID to make it the origin.</p>
+      <table id="list"><thead><tr><th>ID</th><th>seen</th><th>±mm</th><th id="relHead">from origin (mm)</th><th></th></tr></thead><tbody></tbody></table>
+      <div class="row">
+        <button id="flip" class="sec" title="If the outlines appear mirrored above/below the markers, the image is upside down">Flip image</button>
+        <button id="pause" class="sec">Pause</button>
+        <button id="save" class="sec">Save</button>
+        <button id="clearAll" class="sec">Clear</button>
+        <button id="exit" class="sec">Exit</button>
+      </div>
+    </div>
+  </section>
+</div>
+<script type="module" src="app.js?v=0.1"></script>
+</body>
+</html>
