@@ -1,8 +1,8 @@
 // AR marker measuring (test): WebXR immersive-ar (ARCore on Android Chrome) + raw camera access + OpenCV ArUco.
 // Each camera frame read is paired with the camera pose of the same XRFrame, so every marker sighting lands in one
 // world space even when markers are never in view together.
-import * as AP from './arpose.js';
-import { loadCv, Detector } from './detect.js';
+import * as AP from './arpose.js?v=0.2';
+import { loadCv, Detector } from './detect.js?v=0.2';
 
 const $ = (id) => document.getElementById(id);
 const SET_KEY = 'offsetArSettings';
@@ -121,9 +121,12 @@ function onFrame(t, frame) {
   for (const d of dets) {
     const ok = !lost && d.reprojPx <= MAX_REPROJ_PX && d.sidePx >= MIN_SIDE_PX && d.facing >= MIN_FACING;
     if (ok) {
-      const wpose = AP.markerToWorld(d.R, d.t, camToWorld);
-      const c = AP.cubeCentre(wpose, settings.edgeMm / 1000);
-      store.add(d.id, c, { at: Date.now(), dist: d.dist, facing: d.facing, reprojPx: d.reprojPx, normal: wpose.axes[2] });
+      // keep both possible poses (the second only if it explains the corners nearly as well); the store votes
+      const cands = [d, d.alt].filter((x) => x && x.reprojPx <= Math.max(MAX_REPROJ_PX, 2 * d.reprojPx)).map((x) => {
+        const wp = AP.markerToWorld(x.R, x.t, camToWorld);
+        return { centre: wp.centre, normal: wp.axes[2] };
+      });
+      store.add(d.id, cands, { at: Date.now(), dist: d.dist, facing: d.facing, reprojPx: d.reprojPx });
       lastSeen.set(d.id, performance.now());
     }
     used.push({ ...d, ok });
@@ -162,11 +165,11 @@ function renderList(force = false) {
   lastList = now;
   const ids = store.ids();
   if (origin !== null && !ids.includes(origin)) origin = null;
-  const o = origin !== null ? store.summary(origin) : null;
+  const edge = settings.edgeMm / 1000, o = origin !== null ? store.summary(origin, edge) : null;
   $('relHead').textContent = o ? `from ${origin}: level / up / total (mm)` : 'tap an ID for origin';
   const mm = (v) => Math.round(v * 1000);
   $('list').tBodies[0].innerHTML = ids.map((id) => {
-    const sm = store.summary(id);
+    const sm = store.summary(id, edge);
     const spread = mm(Math.hypot(...sm.sd));
     let rel = '';
     if (o && id !== origin) {
@@ -202,14 +205,14 @@ function showRate() {
 
 // ---------------------------------------------------------------- save
 function results() {
-  const ids = store.ids(), o = origin !== null ? store.summary(origin) : null;
+  const edge = settings.edgeMm / 1000, ids = store.ids(), o = origin !== null ? store.summary(origin, edge) : null;
   return {
-    app: 'Offset AR markers test 0.1', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
+    app: 'Offset AR markers test 0.2', when: new Date().toISOString(), settings: { ...settings }, origin, imageFlipY: flipMode,
     frame: 'WebXR local space: metres, y up; x/z follow the phone heading at the start of the session',
     markers: ids.map((id) => {
-      const sm = store.summary(id);
-      return { id, pos: sm.pos, sd: sm.sd, n: sm.n, fromOrigin: o && id !== origin ? AP.relative(o.pos, sm.pos) : null,
-        samples: store.samples(id).map((s) => ({ p: s.p, at: s.at, dist: s.dist, facing: s.facing, reprojPx: s.reprojPx })) };
+      const sm = store.summary(id, edge);
+      return { id, pos: sm.pos, sd: sm.sd, n: sm.n, agree: sm.agree, fromOrigin: o && id !== origin ? AP.relative(o.pos, sm.pos) : null,
+        samples: store.samples(id).map((s) => ({ cands: s.cands, at: s.at, dist: s.dist, facing: s.facing, reprojPx: s.reprojPx })) };
     }),
   };
 }

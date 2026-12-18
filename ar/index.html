@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Offset AR markers (test)</title>
-<link rel="stylesheet" href="ar.css?v=0.1">
+<link rel="stylesheet" href="ar.css?v=0.2">
 </head>
 <body>
 <!-- One root: the normal page before AR, and the layer drawn over the camera during AR (WebXR DOM overlay). -->
@@ -19,7 +19,7 @@
       <label>Black square size <input id="markerMm" type="number" inputmode="decimal" min="5" max="500" step="0.5"> mm</label>
       <label>Cube edge <input id="edgeMm" type="number" inputmode="decimal" min="0" max="500" step="0.5"> mm</label>
       <p class="hint">Measure the black square with a ruler: every distance scales with it (5% off = 5% off).
-        Cube edge 0 measures to the centre of each marker face (best for now); with the edge set, to the cube centre.</p>
+        Set the cube edge to measure to each cube's centre (seen from any face); 0 measures to the marker face itself.</p>
       <p class="hint">In AR, each outline should sit right on its marker. If it appears mirrored above or below it,
         press <b>Flip image</b> and Clear.</p>
     </div>
@@ -32,7 +32,7 @@
       <label>Lens field of view across <input id="fov" type="number" value="65" min="20" max="120"> °</label>
       <div id="photoOut"></div>
     </details>
-    <p class="ver">AR test 0.1 · <a href="../">Offset</a></p>
+    <p class="ver">AR test 0.2 · <a href="../">Offset</a></p>
   </section>
 
   <section id="live" hidden>
@@ -53,6 +53,6 @@
     </div>
   </section>
 </div>
-<script type="module" src="app.js?v=0.1"></script>
+<script type="module" src="app.js?v=0.2"></script>
 </body>
 </html>

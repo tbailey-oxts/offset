@@ -85,17 +85,141 @@ export function relative(origin, item) {
   return { d, level: Math.hypot(d[0], d[2]), up: d[1], total: Math.hypot(d[0], d[1], d[2]) };
 }
 
+// ---- IPPE: pose of one flat square marker from its 4 corners, BOTH answers.
+// A flat square seen by a camera can often be explained by two mirror-image tilts that fit the corners almost equally
+// (worse when small, far or face-on). OpenCV picks one, and its JS build sometimes picks a clearly wrong one, so this
+// is the method of Collins & Bartoli (2014, "Infinitesimal Plane-based Pose Estimation") written out: a homography from
+// the marker plane to the image, its Jacobian at the marker centre, and the two rotations that agree with it.
+// The caller decides between them (e.g. by agreement across many sightings in the AR world).
+
+// Solve A x = b (n x n, Gaussian elimination with partial pivoting). A is an array of rows; returns null if singular.
+function solveLinear(A, b) {
+  const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    if (Math.abs(M[piv][c]) < 1e-14) return null;
+    [M[c], M[piv]] = [M[piv], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+
+// Homography (h22 = 1) taking plane points [x, y] to image points [u, v]; exactly 4 points.
+export function homography4(src, dst) {
+  const A = [], b = [];
+  src.forEach(([x, y], i) => {
+    const [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  });
+  const h = solveLinear(A, b);
+  return h && [...h, 1];
+}
+
+const mul3 = (A, B) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => A[3 * i] * B[j] + A[3 * i + 1] * B[3 + j] + A[3 * i + 2] * B[6 + j]));
+
+// The two rotations (row-major 3x3, plane -> OpenCV camera) consistent with Jacobian J = [[j00, j01], [j10, j11]] of
+// the plane->normalised-image map at a point seen at normalised image position (p, q).
+function ippeRotations(j00, j01, j10, j11, p, q) {
+  // Rv turns the camera's z axis onto the line of sight (p, q, 1).
+  const s = Math.hypot(p, q, 1), t = Math.hypot(p, q);
+  let Rv = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  if (t > 1e-12) {
+    const kx = -q / t, ky = p / t, c = 1 / s, sn = t / s, C = 1 - c; // axis z x (p,q,1), angle with cos 1/s
+    Rv = [c + kx * kx * C, kx * ky * C, ky * sn,
+      kx * ky * C, c + ky * ky * C, -kx * sn,
+      -ky * sn, kx * sn, c];
+  }
+  // B: how a tilt in Rv's frame shows up in the image, around the line of sight.
+  const b00 = Rv[0] - p * Rv[6], b01 = Rv[1] - p * Rv[7], b10 = Rv[3] - q * Rv[6], b11 = Rv[4] - q * Rv[7];
+  const det = b00 * b11 - b01 * b10;
+  const i00 = b11 / det, i01 = -b01 / det, i10 = -b10 / det, i11 = b00 / det;
+  const a00 = i00 * j00 + i01 * j10, a01 = i00 * j01 + i01 * j11, a10 = i10 * j00 + i11 * j10, a11 = i10 * j01 + i11 * j11;
+  // largest singular value of A = scale (1 / depth); A / gamma = top-left 2x2 of the rotation
+  const ata00 = a00 * a00 + a10 * a10, ata01 = a00 * a01 + a10 * a11, ata11 = a01 * a01 + a11 * a11;
+  const gamma = Math.sqrt(0.5 * (ata00 + ata11 + Math.sqrt((ata00 - ata11) ** 2 + 4 * ata01 * ata01)));
+  const c00 = a00 / gamma, c01 = a01 / gamma, c10 = a10 / gamma, c11 = a11 / gamma;
+  const b0 = Math.sqrt(Math.max(0, 1 - c00 * c00 - c10 * c10));
+  let b1 = Math.sqrt(Math.max(0, 1 - c01 * c01 - c11 * c11));
+  if (-c00 * c01 - c10 * c11 < 0) b1 = -b1; // columns of a rotation are orthogonal
+  const Ra = [c00, c01, c10 * b1 - b0 * c11, c10, c11, b0 * c01 - c00 * b1, b0, b1, c00 * c11 - c01 * c10];
+  const Rb = [c00, c01, -c10 * b1 + b0 * c11, c10, c11, -b0 * c01 + c00 * b1, -b0, -b1, c00 * c11 - c01 * c10];
+  return [mul3(Rv, Ra), mul3(Rv, Rb)];
+}
+
+// Best translation for a rotation: least squares on all points (u, v normalised): [1 0 -u; 0 1 -v](R X + t) = 0.
+function ippeTranslation(R, obj, nrm) {
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
+  obj.forEach((X, i) => {
+    const [u, v] = nrm[i], RX = mat3Vec(R, X);
+    for (const row of [[1, 0, -u], [0, 1, -v]]) {
+      const r = row[0] * RX[0] + row[1] * RX[1] + row[2] * RX[2];
+      for (let j = 0; j < 3; j++) { for (let k = 0; k < 3; k++) A[j][k] += row[j] * row[k]; b[j] -= row[j] * r; }
+    }
+  });
+  return solveLinear(A, b);
+}
+
+// Both poses of a square marker of side sizeM from its corners (pixels, OpenCV order TL, TR, BR, BL), lens K.
+// Returns up to two { R (row-major, marker -> OpenCV camera), t (metres), reprojPx }, best fit first.
+export function ippeSquare(cornersPx, K, sizeM) {
+  const obj = markerCorners(sizeM);
+  const nrm = cornersPx.map(([u, v]) => [(u - K.cx) / K.fx, (v - K.cy) / K.fy]);
+  const H = homography4(obj.map((X) => [X[0], X[1]]), nrm);
+  if (!H) return [];
+  const p = H[2], q = H[5];
+  const sols = ippeRotations(H[0] - p * H[6], H[1] - p * H[7], H[3] - q * H[6], H[4] - q * H[7], p, q).map((R) => {
+    const t = ippeTranslation(R, obj, nrm);
+    if (!t || !(t[2] > 0)) return null;
+    let e2 = 0;
+    obj.forEach((X, i) => {
+      const [u, v] = project(K, mat3Vec(R, X).map((x, k) => x + t[k]));
+      e2 += (u - cornersPx[i][0]) ** 2 + (v - cornersPx[i][1]) ** 2;
+    });
+    return { R, t, reprojPx: Math.sqrt(e2 / 4) };
+  }).filter(Boolean);
+  return sols.sort((a, b) => a.reprojPx - b.reprojPx);
+}
+
+// ---- Choosing between the two answers across many sightings.
+// Each sighting keeps both answers as candidate world poses (face centre + face normal). For a cube, the cube centre
+// (face centre - normal x edge/2) is the same from every face and every viewpoint for the right answers, while the
+// wrong answers scatter with the viewpoint. So: try candidate centres as hypotheses, keep the one that most sightings
+// agree with (within a radius), take each sighting's candidate nearest to it, then the robust summary of those.
+export function voteCentres(sightings, edgeM, radiusM = Math.max(0.3 * edgeM, 0.01)) {
+  const cand = sightings.map((s) => s.cands.map((c) => c.centre.map((v, i) => v - c.normal[i] * edgeM / 2)));
+  if (!cand.length) return null;
+  const all = cand.flat();
+  const step = Math.max(1, Math.floor(all.length / 80)); // at most ~80 hypotheses
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let best = null, bestScore = -1;
+  for (let i = 0; i < all.length; i += step) {
+    const h = all[i];
+    let score = 0;
+    for (const cs of cand) if (cs.some((c) => near(c, h) <= radiusM)) score++;
+    if (score > bestScore) { bestScore = score; best = h; }
+  }
+  const chosen = cand.map((cs) => cs.reduce((a, c) => (near(c, best) < near(a, best) ? c : a)));
+  return { ...summarise(chosen), agree: bestScore / cand.length };
+}
+
 // Keeps the sightings for each marker ID (bounded), and summarises them.
+// A sighting is { cands: [{ centre, normal }, ...] (one or two world poses of the face), ...info }.
 export class MarkerStore {
   constructor(maxPerId = 300) { this.max = maxPerId; this.byId = new Map(); }
-  add(id, p, info = {}) {
+  add(id, cands, info = {}) {
     if (!this.byId.has(id)) this.byId.set(id, []);
     const a = this.byId.get(id);
-    a.push({ p, ...info });
+    a.push({ cands: Array.isArray(cands[0]) || typeof cands[0] === 'number' ? [{ centre: cands, normal: [0, 0, 0] }] : cands, ...info });
     if (a.length > this.max) a.shift();
   }
   clear(id) { if (id === undefined) this.byId.clear(); else this.byId.delete(id); }
   ids() { return [...this.byId.keys()].sort((a, b) => a - b); }
-  summary(id) { const a = this.byId.get(id); return a && a.length ? summarise(a.map((s) => s.p)) : null; }
+  summary(id, edgeM = 0) { const a = this.byId.get(id); return a && a.length ? voteCentres(a, edgeM) : null; }
   samples(id) { return this.byId.get(id) || []; }
 }

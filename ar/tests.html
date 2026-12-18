@@ -272,6 +272,52 @@ try {
       check('8 end-to-end: two views, 0.8 m apart', `total ${f(D * 1000, 1)} mm`, `total ${f(rel.total * 1000, 1)} mm (level ${f(rel.level * 1000, 0)}, up ${f(rel.up * 1000, 0)})`, `${f(err * 1000, 1)} mm (${f(pct, 2)}%)`, '< 1.5%', ok && pct < 1.5, lines.join('; '));
     } else check('8 end-to-end: two views, 0.8 m apart', `total ${f(D * 1000, 1)} mm`, 'a marker was not detected', '-', '< 1.5%', false, lines.join('; '));
   }
+  // ---- 9: our own two-answer IPPE (replaces OpenCV.js solvePnP, which returned mirror poses for some views) ----
+  {
+    const K9 = { fx: 900, fy: 900, cx: 655, cy: 350, w: 1280, h: 720 }, S9 = 0.04;
+    const base = [1, 0, 0, 0, -1, 0, 0, 0, -1];
+    let n = 0, first = 0, either = 0;
+    for (const dist of [0.3, 0.8, 1.5]) for (const off of [[0, 0], [0.15, 0], [0, -0.1], [-0.2, 0.1]]) for (const [ax, deg] of [[[0, 1, 0], 0], [[0, 1, 0], 20], [[0, 1, 0], -45], [[1, 0, 0], 30], [[1, 0, 0], -15], [[0, 0, 1], 40], [[0, 1, 0], 3]]) {
+      const R = mul3(mul3(rot([0, 0, 1], 0.3), rot(ax, deg * RAD)), base), t = [off[0] * dist, off[1] * dist, dist];
+      const px = markerCorners(S9).map((p) => project(K9, mat3Vec(R, p).map((x, i) => x + t[i])));
+      const sols = A.ippeSquare(px, K9, S9); n++;
+      const hit = sols.findIndex((s) => dot(col(s.R, 2), col(R, 2)) > Math.cos(0.01 * RAD) && Math.hypot(...sub(s.t, t)) < 1e-5);
+      if (hit === 0) first++; if (hit >= 0) either++;
+    }
+    check('9a IPPE, exact corners, 84 poses (incl. face-on and turned about the vertical)', 'truth = answer 1 in all', `answer 1 in ${first}, either in ${either} of ${n}`, '-', 'exact', first === n);
+  }
+  {
+    // A 50 mm cube, same marker (id 2) on 3 faces, seen from 24 viewpoints with 1.5 px corner noise: centre by voting.
+    const K9 = { fx: 1000, fy: 1000, cx: 645, cy: 355, w: 1280, h: 720 }, MK = 0.04, EDGE = 0.05, C = [0.3, -0.2, -0.9], W9 = 1280, H9 = 720;
+    const faces = [{ x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, { x: [1, 0, 0], y: [0, 0, -1], z: [0, 1, 0] }, { x: [0, 0, -1], y: [0, 1, 0], z: [1, 0, 0] }];
+    const S = 300, mimg = new cv.Mat(); cv.getPredefinedDictionary(cv.DICT_4X4_50).generateImageMarker(2, S, mimg, 1);
+    const store = new A.MarkerStore(1000);
+    let rng = 7; const rnd = () => ((rng = (rng * 16807) % 2147483647) / 2147483647 - 0.5);
+    for (let k = 0; k < 24; k++) {
+      const az = (-20 + k * 5) * RAD, el = (15 + (k % 4) * 10) * RAD, r = 0.45 + (k % 3) * 0.2;
+      const pos = [C[0] + r * Math.cos(el) * Math.sin(az), C[1] + r * Math.sin(el), C[2] + r * Math.cos(el) * Math.cos(az)];
+      const zc = norm(sub(pos, C)), xc = norm(cross([0, 1, 0], zc)), yc = cross(zc, xc);
+      const cam = [...xc, 0, ...yc, 0, ...zc, 0, ...pos, 1];
+      const acc = new cv.Mat(H9, W9, cv.CV_8UC1, new cv.Scalar(255));
+      for (const fc0 of faces) {
+        const fc = C.map((v, i) => v + fc0.z[i] * EDGE / 2);
+        if (dot(fc0.z, sub(pos, fc)) <= 0) continue;
+        const px = markerCorners(MK).map(([a, b]) => { const d = sub(fc.map((v, i) => v + fc0.x[i] * a + fc0.y[i] * b), pos); return project(K9, [dot(xc, d), -dot(yc, d), -dot(zc, d)]).map((v) => v + rnd() * 3); });
+        const src = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, S, 0, S, S, 0, S]), dst = cv.matFromArray(4, 1, cv.CV_32FC2, px.flat());
+        const M = cv.getPerspectiveTransform(src, dst), w = new cv.Mat();
+        cv.warpPerspective(mimg, w, M, new cv.Size(W9, H9), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(255));
+        cv.min(acc, w, acc); [src, dst, M, w].forEach((m) => m.delete());
+      }
+      for (const d of det.detectGray(acc, K9, MK)) {
+        const cands = [d, d.alt].filter((x) => x && x.reprojPx <= Math.max(1.5, 2 * d.reprojPx)).map((x) => { const wp = markerToWorld(x.R, x.t, cam); return { centre: wp.centre, normal: wp.axes[2] }; });
+        store.add(2, cands);
+      }
+      acc.delete();
+    }
+    mimg.delete();
+    const sm = store.summary(2, EDGE), e = sm ? Math.hypot(...sub(sm.pos, C)) * 1000 : NaN;
+    check('9b cube (same marker on 3 faces), 24 views, 1.5 px noise: voted cube centre', 'within 5 mm', sm ? `${f(e, 1)} mm off, spread ${f(Math.hypot(...sm.sd) * 1000, 1)} mm, ${sm.n} sightings, agree ${f(sm.agree, 2)}` : 'none', `${f(e, 1)} mm`, '< 5 mm', e < 5);
+  }
   det.mats && (det.mats.rgba.delete(), det.mats.gray.delete());
 } catch (e) {
   add({ name: 'EXCEPTION', expected: '-', got: String(e && e.stack || e).replace(/</g, '&lt;'), errText: '-', tol: '-', status: 'FAIL' });
